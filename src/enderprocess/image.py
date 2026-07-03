@@ -1,15 +1,32 @@
 from pathlib import Path
 from typing import Literal
+from collections import defaultdict
+from typing import Any
+
+from tqdm import tqdm
+from joblib import delayed, Parallel
 
 import albumentations as A
 
 import numpy as np
-from skimage import color
+import pandas as pd
+
 import cv2
 from PIL import Image
-from skimage.transform import hough_circle, hough_circle_peaks
 
-from src.consts import ImageMergeMode, COLOR_SPACES
+from skimage import color
+from skimage.transform import hough_circle, hough_circle_peaks
+import skimage.feature as feature
+
+from src.consts import (
+    ImageMergeMode,
+    PT_DI_SEGMENTED,
+    COLOR_SPACES,
+    C_CBF_RED,
+    C_CBF_GREEN,
+    C_CBF_BLUE,
+    C_BLACK,
+)
 from src.tools import Rectangle
 
 
@@ -185,6 +202,100 @@ def merge_images_channels(image_list: list, color_space: list, merge_modes: list
     return result
 
 
+def draw_mask(
+    image,
+    mask,
+    foreground_type: str | tuple = "source",
+    background_type: str | tuple = "bw",
+    draw_contours: bool = True,
+    contours_thickness: int = 4,
+):
+    if len(mask.shape) > 2 and mask.shape[2] == 3:
+        mask = mask[:, :, 0]
+    if foreground_type == "source":
+        foreground = cv2.bitwise_and(image, image, mask=mask)
+    elif isinstance(foreground_type, tuple) and len(foreground_type) == 3:
+        foreground = np.zeros_like(image)
+        foreground[mask != 0] = foreground_type
+    else:
+        raise NotImplementedError(f"Unknwon foreground:: {foreground_type}")
+
+    if background_type == "bw":
+        background = cv2.cvtColor(
+            cv2.bitwise_and(image, image, mask=255 - mask), cv2.COLOR_RGB2GRAY
+        )
+        background = background * 0.4
+        background[background > 255] = 255
+        background = cv2.merge([background, background, background]).astype(np.uint8)
+    elif background_type == "source":
+        background = image.copy()
+    elif isinstance(background_type, tuple):
+        background = np.full_like(image, background_type)
+    else:
+        raise NotImplementedError(f"Unknwon background:: {background_type}")
+    out = cv2.bitwise_or(foreground, background)
+    if draw_contours is True:
+        cur_color = 0
+        colors = [C_CBF_RED, C_CBF_GREEN, C_CBF_BLUE]
+        for cnt in cv2.findContours(
+            mask, mode=cv2.RETR_LIST, method=cv2.CHAIN_APPROX_NONE
+        )[0]:
+            out = cv2.drawContours(
+                out,
+                [cnt],
+                contourIdx=0,
+                color=colors[cur_color],
+                thickness=contours_thickness,
+            )
+            cur_color += 1
+            if cur_color > len(colors) - 1:
+                cur_color = 0
+
+    return out
+
+
+def draw_marker(
+    image,
+    pos: list,
+    marker_size: int,
+    thickness: int,
+    colors: tuple,
+    marker_type=cv2.MARKER_CROSS,
+):
+    return cv2.drawMarker(
+        cv2.drawMarker(
+            image,
+            pos,
+            color=colors[0],
+            markerType=marker_type,
+            markerSize=marker_size,
+            thickness=thickness,
+        ),
+        pos,
+        color=colors[1],
+        markerType=marker_type,
+        markerSize=marker_size // 2,
+        thickness=thickness // 2,
+    )
+
+
+def draw_seeds(image, input_points, input_labels, marker_size=None, marker_thickness=4):
+    image = image.copy()
+    marker_size = max(image.shape) // 50 if marker_size is None else marker_size
+
+    for seed, label in zip(input_points, input_labels):
+        image = draw_marker(
+            image=image,
+            pos=seed,
+            marker_size=marker_size,
+            thickness=marker_thickness,
+            colors=((255, 255, 255), C_CBF_RED if label == 0 else C_CBF_GREEN),
+            marker_type=cv2.MARKER_TILTED_CROSS if label == 0 else cv2.MARKER_SQUARE,
+        )
+
+    return image
+
+
 def canny(
     image, color_space, channel, min_thresholf=100, max_threshold=200, aperture=3
 ):
@@ -214,12 +325,12 @@ def find_circles(edges, radii, max_circles: int = 3):
     return [[a, x, y, r] for a, x, y, r in zip(accus, xs, ys, raddi)]
 
 
-def filter_circles(circles, img_width, img_height):
+def filter_circles(circles, img_width: int, img_height: int, min_accu: float = 0.15):
     accepted, discarded_position, discarded_accu = [], [], []
     for accu, cx, cy, r in circles:
         if cx + r > img_width or cx - r < 0 or cy + r > img_height or cy - r < 0:
             discarded_position.append([accu, cx, cy, r])
-        elif accu < 0.15:
+        elif accu < min_accu:
             discarded_accu.append([accu, cx, cy, r])
         else:
             accepted.append([accu, cx, cy, r])
@@ -242,6 +353,7 @@ def get_circles(
     normalize: bool = True,
     median_blur=7,
     radii_data: tuple = (450, 550, 20),
+    min_accu: float = 0.15,
 ):
     im_width = image.shape[1] // resize_factor
     im_height = image.shape[0] // resize_factor
@@ -270,6 +382,7 @@ def get_circles(
         ),
         img_width=im_width,
         img_height=im_height,
+        min_accu=min_accu
     )
     return {
         k: [
@@ -376,3 +489,255 @@ def concat_tile_resize(
         for im_list_h in im_list_2d
     ]
     return vconcat_resize_min(im_list_v, interpolation=interpolation, width=width)
+
+
+def get_masked_glcm_data(
+    image,
+    mask,
+    distances=[["d1", 0, 1], ["d10", 1, 10]],
+    angles=[["a0", 0, 0], ["api4", 1, np.pi / 4]],
+) -> dict:
+    """Calculates Haralick grey covariant matrix features for a masked image:
+        - Contrast
+        - Dissimilarity
+        - Homogeneity
+        - Energy
+        - Correlation
+        - Angular Second Moment
+
+    Args:
+        row (pd.Series): Target dataframe row
+        pt_images (Path): Path to images
+        pt_masks (Path): Path to masks
+        distances (list, optional): Distances for the Haralick features. Defaults to [["d1", 0, 1], ["d10", 1, 10]].
+        angles (list, optional): Angles for the Haralick features. Defaults to [["a0", 0, 0], ["api4", 1, np.pi / 4]].
+
+    Returns:
+        dict: Haralick features
+    """
+    glcm = feature.graycomatrix(
+        image=cv2.cvtColor(
+            draw_mask(image, mask, draw_contours=False, background_type=C_BLACK),
+            cv2.COLOR_BGR2GRAY,
+        ),
+        distances=[x[2] for x in distances],
+        angles=[x[2] for x in angles],
+        levels=256,
+        symmetric=True,
+        normed=False,
+    )[1:, 1:, :, :]
+
+    new_data = {}
+    for k, v in dict(
+        contrast=np.array(feature.graycoprops(glcm, "contrast")),
+        dissimilarity=np.array(feature.graycoprops(glcm, "dissimilarity")),
+        homogeneity=np.array(feature.graycoprops(glcm, "homogeneity")),
+        energy=np.array(feature.graycoprops(glcm, "energy")),
+        correlation=np.array(feature.graycoprops(glcm, "correlation")),
+        asm=np.array(feature.graycoprops(glcm, "ASM")),
+    ).items():
+        for distance in distances:
+            new_data[f"glcm_{k}_{distance[0]}"] = v[distance[1]].mean()
+
+    return new_data
+
+
+def get_masked_color_data(
+    image,
+    mask,
+) -> dict:
+    """Calculates mean and standard deviation for each channel of the masked image
+
+    Args:
+        row (pd.Series): Target dataframe row
+        pt_images (Path): Path to images
+        pt_masks (Path): Path to masks
+
+    Returns:
+        dict: Mean and standard deviation
+    """
+    new_data = {}
+    for color_space, channels in COLOR_SPACES.items():
+        for channel in channels:
+            mean_std = cv2.meanStdDev(
+                src=get_channel(
+                    image=image, color_space=color_space, channel=channel
+                ).flatten(),
+                mask=mask.flatten(),
+            )
+            new_data[f"cl_{color_space}_{channel}_mean"] = mean_std[0][0][0]
+            new_data[f"cl_{color_space}_{channel}_std"] = mean_std[1][0][0]
+    return new_data
+
+
+def object_composition(mask: Any, contours: Any, hierarchy: Any):
+    """From PlantCV: Groups objects into a single object, usually done after object filtering.
+    Inputs:
+    contours = object list
+    Returns:
+    group    = grouped contours list
+    mask     = image mask
+    :param img: numpy array
+    :param contours: list
+    :param hierarchy: list
+    :return group: list
+    :return mask: numpy array
+    """
+    out_mask = np.zeros_like(mask)
+    stack = np.zeros((len(contours), 1))
+
+    for c, cnt in enumerate(contours):
+        if hierarchy[0][c][2] == -1 and hierarchy[0][c][3] > -1:
+            stack[c] = 0
+        else:
+            stack[c] = 1
+    ids = np.where(stack == 1)[0]
+    if len(ids) > 0:
+        return np.vstack([contours[i] for i in ids]), cv2.drawContours(
+            out_mask, contours, -1, 255, -1, hierarchy=hierarchy
+        )
+    else:
+        return None, None
+
+
+def prepare_analysis(mask: Any):
+    """Builds objects and mask needed for analysis
+
+    Arguments:
+        img {numpy array} -- source image
+        mask {numpy array} -- final mask from
+
+    Returns:
+        list -- contour objects
+        numpy array -- mask
+    """
+    id_objects, obj_hierarchy = cv2.findContours(
+        mask.copy(), cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE
+    )[-2:]
+
+    return object_composition(mask, id_objects, obj_hierarchy)
+
+
+def get_morph_data(mask) -> dict:
+    """Extracts morphology data from the masked image
+        - Area
+        - Bounding rectangle area
+        - Shape extend
+        - Perimeter
+        - Convex hull area
+        - Solidity
+        - Minimum enclosing circle radius
+
+    Args:
+        row (pd.Series): Target dataframe row
+        pt_images (Path): Path to images
+        pt_masks (Path): Path to masks
+
+    Returns:
+        dict: Morphology data
+    """
+    new_data = {}
+    obj, mask = prepare_analysis(mask)
+    hull = cv2.convexHull(obj)
+    area = cv2.contourArea(obj)
+    *_, w, h = cv2.boundingRect(obj)
+    new_data["morph_area"] = area
+    new_data["morph_bounding_rect_area"] = w * h
+    new_data["morph_extent"] = float(area) / w * h
+    new_data["morph_perimeter"] = cv2.arcLength(obj, True)
+    hull_area = cv2.contourArea(hull)
+    new_data["morph_hull_area"] = hull_area
+    new_data["morph_solidity"] = area / hull_area
+    (cx, cy), radius = cv2.minEnclosingCircle(obj)
+    new_data["morph_mec_radius"] = radius
+    new_data["morph_mec_ratio"] = (
+        cv2.circle(np.zeros_like(mask), (int(cx), int(cy)), int(radius), 1, -1).sum()
+        / area
+    )
+    return new_data
+
+
+def get_mask(image):
+    r, g, b = cv2.split(image)
+    mask = np.maximum(r, np.maximum(g, b))
+    mask[mask != 0] = 255
+    return mask
+
+
+def get_image_data(
+    row: pd.Series,
+    distances: list = [["d1", 0, 1], ["d10", 1, 10]],
+    angles: list = [["a0", 0, 0], ["api4", 1, np.pi / 4]],
+) -> dict:
+    """Get morphological, color, and GLCM data for the image in the selected row
+
+    Args:
+        row (pd.Series): Selected row
+        pt_images (Path): Path to images
+        pt_masks (Path): Path to masks
+        key_column (str, optional): Row column containing the image name. Defaults to "image_name".
+        distances (list, optional): List of distances for the GLCM. Defaults to [["d1", 0, 1], ["d10", 1, 10]].
+        angles (list, optional): List of angles for the GLCM. Defaults to [["a0", 0, 0], ["api4", 1, np.pi / 4]].
+
+    Returns:
+        dict: Image data
+    """
+    image = load_image(
+        PT_DI_SEGMENTED.joinpath(row.exp, f"I{row.inoc}")
+        .joinpath(row.file_name)
+        .with_suffix(".png")
+    )
+    mask = get_mask(image)
+    return (
+        {"file_name": row.file_name}
+        | get_morph_data(mask=mask)
+        | get_masked_color_data(image=image, mask=mask)
+        | get_masked_glcm_data(
+            image=image, mask=mask, distances=distances, angles=angles
+        )
+    )
+
+
+def embed_image_data(
+    df: pd.DataFrame,
+    distances: list = [["d1", 0, 1], ["d10", 1, 10]],
+    angles: list = [["a0", 0, 0], ["api4", 1, np.pi / 4]],
+    n_jobs: int = 10,
+    parallelize: bool = True,
+) -> pd.DataFrame:
+    """Extract image data from masked images in dataframe
+
+    Args:
+        df (pd.DataFrame): Source dataframe
+        distances (list, optional): List of distances for the GLCM. Defaults to [["d1", 0, 1], ["d10", 1, 10]].
+        angles (list, optional): List of angles for the GLCM. Defaults to [["a0", 0, 0], ["api4", 1, np.pi / 4]].
+        n_jobs (int, optional): Number of jobs when using the parallelize option. Defaults to 10.
+        parallelize (bool, optional): Use multiprocessing. Defaults to True.
+
+    Returns:
+        pd.DataFrame: Dataframe with embedded data
+    """
+    if parallelize is True:
+        data = Parallel(n_jobs=n_jobs)(
+            delayed(get_image_data)(row, distances, angles)
+            for row in tqdm([r[1] for r in df.iterrows()], desc="Extracting image data")
+        )
+    else:
+        data = [
+            get_image_data(row=row, distances=distances, angles=angles)
+            for row in tqdm([r[1] for r in df.iterrows()], desc="Extracting image data")
+        ]
+    image_data = defaultdict(list)
+    for item in tqdm(data, desc="Creating dataframe"):
+        if not item:
+            continue
+        for key, value in item.items():
+            image_data[key].append(value)
+
+    return (
+        pd.merge(
+            left=df, right=pd.DataFrame(data=image_data), on="file_name", how="left"
+        )
+        .dropna(subset=["morph_area"])
+        .reset_index(drop=True)
+    )

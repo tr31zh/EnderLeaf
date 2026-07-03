@@ -3,8 +3,6 @@ from enum import Enum
 
 import numpy as np
 
-
-
 PT_ROOT = Path(__file__).parent.parent.resolve()
 PT_ENDERLEAF = PT_ROOT.parent.joinpath("EnderLeaf")
 
@@ -13,15 +11,17 @@ PT_RAW_IMAGES = PT_RAW.joinpath("images")
 PT_RAW_DATA = PT_RAW.joinpath("job_data")
 
 PT_DATAIN = PT_ROOT.joinpath("data_in")
-PT_DATAOUT = PT_ROOT.joinpath("dataout")
+PT_DATAOUT = PT_ROOT.joinpath("data_out")
 PT_TMP = PT_ROOT.joinpath("temp")
 PT_CHECKPOINTS = PT_ROOT.joinpath("checkpoints")
 
-PT_IMAGES = PT_DATAIN.joinpath("images")
-PT_CROPPED = PT_IMAGES.joinpath("cropped")
-PT_MASKS = PT_IMAGES.joinpath("masks")
-PT_SEGMENTED = PT_IMAGES.joinpath("segmented")
-PT_NATURALIST = PT_IMAGES.joinpath("inaturalist")
+PT_DI_IMAGES = PT_DATAIN.joinpath("images")
+PT_DI_CROPPED = PT_DI_IMAGES.joinpath("cropped")
+PT_DI_MASKS = PT_DI_IMAGES.joinpath("masks")
+PT_DI_SEGMENTED = PT_DI_IMAGES.joinpath("segmented")
+PT_DI_NATURALIST = PT_DI_IMAGES.joinpath("inaturalist")
+
+PT_DI_CSVS = PT_DATAIN.joinpath("csv")
 
 PT_DO_CHECKPOINTS = PT_DATAOUT.joinpath("checkpoints")
 PT_DO_CHKPT_IGNITE = PT_DO_CHECKPOINTS.joinpath("ignite")
@@ -44,6 +44,7 @@ IMAGENET_STD = np.array([0.229, 0.224, 0.225])
 C_CBF_GREEN = (115, 158, 0)[::-1]
 C_CBF_RED = (0, 94, 213)[::-1]
 C_CBF_BLUE = (178, 114, 0)[::-1]
+C_BLACK = (0, 0, 0)
 
 COLOR_SPACES = {
     "rgb": ["r", "g", "b"],
@@ -55,6 +56,7 @@ COLOR_SPACES = {
 }
 
 TIME_FORMAT = "%Y%m%d%H%M%S"
+
 
 class ImageMergeMode(Enum):
     MIN = "min"

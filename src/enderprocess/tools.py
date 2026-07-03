@@ -57,9 +57,13 @@ class Rectangle:
         )
 
     @classmethod
-    def from_circle(cls, circle):
+    def from_circle(cls, circle, ensure_bound: bool = False):
         cx, cy, r = circle
-        return cls(cy - r, cy + r, cx - r, cx + r)
+        return (
+            cls(max(0, cy - r), cy + r, max(0, cx - r), cx + r)
+            if ensure_bound is True
+            else cls(cy - r, cy + r, cx - r, cx + r)
+        )
 
     def empty(self) -> bool:
         return (

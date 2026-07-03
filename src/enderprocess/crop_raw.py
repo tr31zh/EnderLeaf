@@ -6,7 +6,7 @@ from tqdm import tqdm
 import cv2
 import pandas as pd
 
-from src.consts import ImageMergeMethod, TIME_FORMAT, PT_CROPPED
+from src.consts import ImageMergeMethod, TIME_FORMAT, PT_DI_CROPPED
 from src.file_utils import read_dataframe, write_dataframe, ensure_folder
 from src.image import (
     load_image,
@@ -18,115 +18,103 @@ from src.image import (
 )
 
 
-def add_leaf_disc(
-    df_leaf_disc: pd.DataFrame,
-    df_target: pd.DataFrame,
-    dst_image_folder: Path,
-    merge_method=ImageMergeMethod.RGB,
-):
-    frist_row = df_leaf_disc.iloc[0]
-    file_name = f"{frist_row.exp}#I{frist_row.inoc}#P{frist_row.plate}#R{frist_row.row}#C{frist_row.col}#{int(frist_row.cycle_id)}"
-    if (
-        "file_name" in df_target
-        and file_name in df_target.file_name.values
-        and dst_image_folder.joinpath(file_name).with_suffix(".png").is_file() is True
-    ):
-        # Leaf disc has already been successfully handled
-        return None
-    first_image = load_image(
-        Path(frist_row.path_to_images).joinpath(frist_row.file_name)
-    )
-    circles = get_circles(first_image, color_space="hsv", channel="s", resize_factor=8)
-    if len(circles["accepted"]) == 1:
-        _, cx, cy, r = circles["accepted"][0]
-    else:
-        return f"Failed to handle {file_name}"
-    crop_data = Rectangle.from_circle((cx, cy, 512))
-    image_list = [
-        crop_image(
-            load_image(Path(row[1].path_to_images).joinpath(row[1].file_name)),
-            crop_data,
-        )
-        for row in df_leaf_disc.iterrows()
-    ]
-    df_means = (
-        df_leaf_disc.drop(
-            [
-                "date_time",
-                "file_name",
-                "date",
-                "year",
-                "month",
-                "day",
-                "time",
-                "hour",
-                "minute",
-                "second",
-                "north",
-                "east",
-                "west",
-                "south",
-                "light_cycle",
-                "center_on_leaf",
-                "crop_top",
-                "crop_bottom",
-                "crop_left",
-                "crop_right",
-                "card_count",
-                "file_ok",
-                "leaf_id",
-                "leaf_pos",
-                "kind",
-                "accu",
-                "cx",
-                "cy",
-                "radius",
-                "path_to_images",
-            ],
-            axis=1,
-            errors="ignore",
-        )
-        .groupby(["exp", "inoc", "plate", "row", "col", "cycle_id"])
-        .mean()
-        .reset_index()
-        .assign(file_name=file_name)
-    )
-    date_time = pd.to_datetime(df_means.cycle_id, format=TIME_FORMAT)
-    df_means.insert(6, "second", date_time.dt.second)
-    df_means.insert(6, "minute", date_time.dt.minute)
-    df_means.insert(6, "hour", date_time.dt.hour)
-    df_means.insert(6, "time", date_time.dt.time)
-    df_means.insert(6, "day", date_time.dt.day)
-    df_means.insert(6, "month", date_time.dt.month)
-    df_means.insert(6, "year", date_time.dt.year)
-    df_means.insert(6, "date", date_time.dt.date)
-    df_means.insert(6, "date_time", date_time)
+def add_leaf_disc(df_leaf_disc: pd.DataFrame, merge_method=ImageMergeMethod.RGB):
     try:
-        result = cv2.imwrite(
-            str(dst_image_folder.joinpath(file_name).with_suffix(".png")),
-            cv2.cvtColor(
-                merge_images_channels(
-                    image_list=image_list,
-                    color_space=merge_method.value[0],
-                    merge_modes=merge_method.value[1],
-                ),
-                cv2.COLOR_RGB2BGR,
-            ),
+        frist_row = df_leaf_disc.iloc[0]
+        file_name = f"{frist_row.exp}#I{frist_row.inoc}#P{frist_row.plate}#R{frist_row.row}#C{frist_row.col}#{int(frist_row.cycle_id)}"
+        merged_image = merge_images_channels(
+            image_list=[
+                load_image(Path(row[1].path_to_images).joinpath(row[1].file_name))
+                for row in df_leaf_disc.iterrows()
+            ],
+            color_space=merge_method.value[0],
+            merge_modes=merge_method.value[1],
         )
+        circles = get_circles(
+            merged_image, color_space="hsv", channel="s", resize_factor=8, min_accu=0.10
+        )
+        if len(circles["accepted"]) == 1:
+            _, cx, cy, r = circles["accepted"][0]
+        else:
+            circles = get_circles(
+                merged_image,
+                color_space="yiq",
+                channel="y",
+                resize_factor=8,
+                min_accu=0.10,
+            )
+            if len(circles["accepted"]) == 1:
+                _, cx, cy, r = circles["accepted"][0]
+            else:
+                return f"Failed to find main circle {file_name}"
+        cropped_image = crop_image(
+            image=merged_image,
+            crop_data=Rectangle.from_circle((cx, cy, 512), ensure_bound=True),
+        )
+
+        df_means = (
+            df_leaf_disc.drop(
+                [
+                    "date_time",
+                    "file_name",
+                    "date",
+                    "year",
+                    "month",
+                    "day",
+                    "time",
+                    "hour",
+                    "minute",
+                    "second",
+                    "north",
+                    "east",
+                    "west",
+                    "south",
+                    "light_cycle",
+                    "center_on_leaf",
+                    "crop_top",
+                    "crop_bottom",
+                    "crop_left",
+                    "crop_right",
+                    "card_count",
+                    "file_ok",
+                    "leaf_id",
+                    "leaf_pos",
+                    "kind",
+                    "accu",
+                    "cx",
+                    "cy",
+                    "radius",
+                    "path_to_images",
+                ],
+                axis=1,
+                errors="ignore",
+            )
+            .groupby(["exp", "inoc", "plate", "row", "col", "cycle_id"])
+            .mean()
+            .reset_index()
+            .assign(file_name=file_name)
+        )
+        date_time = pd.to_datetime(df_means.cycle_id, format=TIME_FORMAT)
+        df_means.insert(6, "second", date_time.dt.second)
+        df_means.insert(6, "minute", date_time.dt.minute)
+        df_means.insert(6, "hour", date_time.dt.hour)
+        df_means.insert(6, "time", date_time.dt.time)
+        df_means.insert(6, "day", date_time.dt.day)
+        df_means.insert(6, "month", date_time.dt.month)
+        df_means.insert(6, "year", date_time.dt.year)
+        df_means.insert(6, "date", date_time.dt.date)
+        df_means.insert(6, "date_time", date_time)
     except Exception as e:
         return f"Exception {str(e)} while processing {file_name}"
     else:
-        if result is True:
-            return df_means
-        else:
-            return f"Failed to process {file_name}"
+        return (cropped_image, df_means)
 
 
 def is_file_ok(path_to_images, file_name):
     return Path(path_to_images).joinpath(file_name).is_file()
 
 
-def parse_images(path_to_data: Path, n_jobs: int = 10, experiments:list=[]):
+def parse_images(path_to_data: Path, n_jobs: int = 10, experiments: list = []):
     df = (
         pd.concat(
             [
@@ -157,8 +145,8 @@ def parse_images(path_to_data: Path, n_jobs: int = 10, experiments:list=[]):
     ).assign(inoc=lambda x: x.inoc.astype(str).str.replace("I", "").astype(int))
 
     for exp in df.exp.unique():
-        ensure_folder(PT_CROPPED.joinpath(exp))
-    path_to_csv = PT_CROPPED.joinpath(f"cropped_data").with_suffix(".csv")
+        ensure_folder(PT_DI_CROPPED.joinpath(exp))
+    path_to_csv = PT_DI_CROPPED.joinpath(f"cropped_data").with_suffix(".csv")
     df_final = (
         read_dataframe(path_to_csv) if path_to_csv.is_file() is True else pd.DataFrame()
     )
@@ -166,7 +154,7 @@ def parse_images(path_to_data: Path, n_jobs: int = 10, experiments:list=[]):
         delayed(add_leaf_disc)(
             df[df.cycle_id == cycle_id],
             df_final,
-            PT_CROPPED,
+            PT_DI_CROPPED,
         )
         for cycle_id in tqdm(df.cycle_id.unique())
     )

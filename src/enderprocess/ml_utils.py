@@ -8,7 +8,7 @@ from torch.utils.data import Dataset
 import albumentations as A
 from albumentations.pytorch import ToTensorV2
 
-from src.consts import PT_NATURALIST
+from src.consts import PT_DI_NATURALIST
 from src.image import load_image
 
 
@@ -82,7 +82,7 @@ class MaeDataset(Dataset):
         self.data = data[data.file_name.isin([f.stem for f in images])]
         if inat_ratio > 0:
             nat_images = random.sample(
-                population=list(PT_NATURALIST.rglob("*.jpg")),
+                population=list(PT_DI_NATURALIST.rglob("*.jpg")),
                 k=int(len(self.images) * inat_ratio),
             )
             self.images.extend(nat_images)
