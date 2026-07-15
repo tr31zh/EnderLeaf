@@ -1,23 +1,7 @@
 from pathlib import Path
-import os
-import shutil
-from functools import reduce
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-
-from tqdm import tqdm
-
-from sklearn.preprocessing import StandardScaler
-from sklearn.cross_decomposition import PLSRegression
-
-from src.consts import PT_DI_CSVS
-
-INCONSISTENT_SHEETS = PT_DI_CSVS.joinpath("inconsistent_sheets.csv")
-CLEAN_MERGED = PT_DI_CSVS.joinpath("clean_merged.csv")
-MILDIOU_EXTRACTED_CSVS_PATH = PT_DI_CSVS.joinpath("mildiou_extracted_csvs")
-RAW_MERGED = PT_DI_CSVS.joinpath("raw_merged.csv")
 
 ODD_NUMBERS = [1, 3, 5, 7, 9]
 NEEDED_COLUMNS = ["photo", "oiv", "s", "sq", "n", "fn", "tn", "ligne", "colonne"]
@@ -190,89 +174,76 @@ def consistency_checks(df_src):
 
 
 def build_inconsistencies_dataframe(df_source):
-    if INCONSISTENT_SHEETS.is_file():
-        return read_dataframe(INCONSISTENT_SHEETS)
-    else:
-        checks = consistency_checks(df_src=df_source)
-        df_inconsistent = (
-            pd.concat([df_source[~v].assign(because=k) for k, v in checks.items()])[
-                ["experiment", "sheet", "because"]
-            ]
-            .sort_values(["experiment", "sheet", "because"])
-            .drop_duplicates()
-            .reset_index(drop=True)
+    checks = consistency_checks(df_src=df_source)
+    df_inconsistent = (
+        pd.concat([df_source[~v].assign(because=k) for k, v in checks.items()])[
+            ["experiment", "sheet", "because"]
+        ]
+        .sort_values(["experiment", "sheet", "because"])
+        .drop_duplicates()
+        .reset_index(drop=True)
+    )
+    return (
+        df_inconsistent.assign(
+            sporulation_oob=np.where(
+                df_inconsistent.because == "sporulation_oob", 1, 0
+            ),
+            sporulation_ds_inc=np.where(
+                df_inconsistent.because == "sporulation_ds_inc", 1, 0
+            ),
+            densite_sporulation_oob=np.where(
+                df_inconsistent.because == "densite_sporulation_oob", 1, 0
+            ),
+            necrose_oob=np.where(df_inconsistent.because == "necrose_oob", 1, 0),
+            necrose_sn_inc=np.where(df_inconsistent.because == "necrose_sn_inc", 1, 0),
+            necrose_tn_inc=np.where(df_inconsistent.because == "necrose_tn_inc", 1, 0),
+            taille_necrose_oob=np.where(
+                df_inconsistent.because == "taille_necrose_oob", 1, 0
+            ),
+            surface_necrosee_oob=np.where(
+                df_inconsistent.because == "surface_necrosee_oob", 1, 0
+            ),
+            oiv_oob=np.where(df_inconsistent.because == "oiv_oob", 1, 0),
+            oiv_s_inc=np.where(df_inconsistent.because == "oiv_s_inc", 1, 0),
+            ligne_oob=np.where(df_inconsistent.because == "ligne_oob", 1, 0),
         )
-        df_inconsistent = (
-            df_inconsistent.assign(
-                sporulation_oob=np.where(
-                    df_inconsistent.because == "sporulation_oob", 1, 0
-                ),
-                sporulation_ds_inc=np.where(
-                    df_inconsistent.because == "sporulation_ds_inc", 1, 0
-                ),
-                densite_sporulation_oob=np.where(
-                    df_inconsistent.because == "densite_sporulation_oob", 1, 0
-                ),
-                necrose_oob=np.where(df_inconsistent.because == "necrose_oob", 1, 0),
-                necrose_sn_inc=np.where(
-                    df_inconsistent.because == "necrose_sn_inc", 1, 0
-                ),
-                necrose_tn_inc=np.where(
-                    df_inconsistent.because == "necrose_tn_inc", 1, 0
-                ),
-                taille_necrose_oob=np.where(
-                    df_inconsistent.because == "taille_necrose_oob", 1, 0
-                ),
-                surface_necrosee_oob=np.where(
-                    df_inconsistent.because == "surface_necrosee_oob", 1, 0
-                ),
-                oiv_oob=np.where(df_inconsistent.because == "oiv_oob", 1, 0),
-                oiv_s_inc=np.where(df_inconsistent.because == "oiv_s_inc", 1, 0),
-                ligne_oob=np.where(df_inconsistent.because == "ligne_oob", 1, 0),
-            )
-            .drop(["because"], axis=1)
-            .groupby(["experiment", "sheet"])
-            .agg("sum")
-            .reset_index(drop=False)
-            .drop_duplicates()
-        )
-
-        return write_dataframe(df=df_inconsistent, path=INCONSISTENT_SHEETS)
+        .drop(["because"], axis=1)
+        .groupby(["experiment", "sheet"])
+        .agg("sum")
+        .reset_index(drop=False)
+        .drop_duplicates()
+    )
 
 
 def clean_merged_dataframe(df_source):
-    if CLEAN_MERGED.is_file():
-        return read_dataframe(CLEAN_MERGED)
-    else:
-        checks = consistency_checks(df_src=df_source)
-        df_clean_merged = (
-            df_source[
-                (
-                    checks["sporulation_oob"]
-                    & checks["sporulation_ds_inc"]
-                    & checks["densite_sporulation_oob"]
-                    & checks["necrose_oob"]
-                    & checks["necrose_sn_inc"]
-                    & checks["necrose_tn_inc"]
-                    & checks["taille_necrose_oob"]
-                    & checks["surface_necrosee_oob"]
-                    & checks["oiv_oob"]
-                    & checks["oiv_s_inc"]
-                    & checks["ligne_oob"]
-                )
-            ]
-            .assign(
-                colonne=lambda x: x.colonne.astype("Int64"),
-                necrose=lambda x: x.necrose.astype("Int64"),
-                oiv=lambda x: x.oiv.astype("Int64"),
-                sporulation=lambda x: x.sporulation.astype("Int64"),
-                surface_necrosee=lambda x: x.surface_necrosee.astype("Int64"),
-                densite_sporulation=lambda x: x.densite_sporulation.astype("Int64"),
-                taille_necrose=lambda x: x.taille_necrose.astype("Int64"),
+    checks = consistency_checks(df_src=df_source)
+    return (
+        df_source[
+            (
+                checks["sporulation_oob"]
+                & checks["sporulation_ds_inc"]
+                & checks["densite_sporulation_oob"]
+                & checks["necrose_oob"]
+                & checks["necrose_sn_inc"]
+                & checks["necrose_tn_inc"]
+                & checks["taille_necrose_oob"]
+                & checks["surface_necrosee_oob"]
+                & checks["oiv_oob"]
+                & checks["oiv_s_inc"]
+                & checks["ligne_oob"]
             )
-            .drop_duplicates()
+        ]
+        .assign(
+            colonne=lambda x: x.colonne.astype("Int64"),
+            necrose=lambda x: x.necrose.astype("Int64"),
+            oiv=lambda x: x.oiv.astype("Int64"),
+            sporulation=lambda x: x.sporulation.astype("Int64"),
+            surface_necrosee=lambda x: x.surface_necrosee.astype("Int64"),
+            densite_sporulation=lambda x: x.densite_sporulation.astype("Int64"),
+            taille_necrose=lambda x: x.taille_necrose.astype("Int64"),
         )
-        return write_dataframe(df=df_clean_merged, path=CLEAN_MERGED)
+        .drop_duplicates()
+    )
 
 
 def get_sheet_result(
@@ -293,23 +264,9 @@ def get_sheet_result(
     )
 
 
-def handle_sheet(
-    excel_file,
-    sheet_name: str,
-    excel_file_path,
-    path_to_csvs: Path,
-    overwrite: bool = False,
-):
+def handle_sheet(excel_file, sheet_name: str, excel_file_path, path_to_csvs: Path):
     exp_name = excel_file_path.stem
     csv_file_name = f"{exp_name}_{sheet_name}.csv"
-
-    if path_to_csvs.joinpath(csv_file_name).is_file() is True and overwrite is False:
-        return get_sheet_result(
-            file=excel_file_path,
-            sheet=sheet_name,
-            outcome=True,
-            csv_file_name=csv_file_name,
-        )
 
     df = _lower_dataframe(df=excel_file.parse(sheet_name=sheet_name))
     if isinstance(df, str) is True:
@@ -392,7 +349,7 @@ def handle_sheet(
         )
 
 
-def handle_excel(file_path: Path, path_to_csvs: Path, overwrite: bool = False):
+def handle_excel(file_path: Path, path_to_csvs: Path):
     try:
         excel_file = pd.ExcelFile(file_path)
         return pd.concat(
@@ -402,7 +359,6 @@ def handle_excel(file_path: Path, path_to_csvs: Path, overwrite: bool = False):
                     sheet_name=sheet_name,
                     excel_file_path=file_path,
                     path_to_csvs=path_to_csvs,
-                    overwrite=overwrite,
                 )
                 for sheet_name in excel_file.sheet_names
             ]
@@ -417,16 +373,10 @@ def handle_excel(file_path: Path, path_to_csvs: Path, overwrite: bool = False):
 
 
 def build_raw_merged(lcl_csv_files):
-    if os.path.isfile(RAW_MERGED):
-        return read_dataframe(RAW_MERGED)
-    else:
-        common_columns = get_common_columns(lcl_csv_files)
-        return write_dataframe(
-            df=pd.concat(
-                [read_dataframe(filepath)[common_columns] for filepath in lcl_csv_files]
-            ),
-            path=RAW_MERGED,
-        )
+    common_columns = get_common_columns(lcl_csv_files)
+    return pd.concat(
+        [read_dataframe(filepath)[common_columns] for filepath in lcl_csv_files]
+    )
 
 
 def sample_on_q(df: pd.DataFrame, sample_column: str, q: int, n: int) -> pd.DataFrame:

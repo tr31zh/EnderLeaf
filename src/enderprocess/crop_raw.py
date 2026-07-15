@@ -10,7 +10,6 @@ from src.consts import ImageMergeMethod, TIME_FORMAT, PT_DI_CROPPED
 from src.file_utils import read_dataframe, write_dataframe, ensure_folder
 from src.image import (
     load_image,
-    to_pil,
     crop_image,
     Rectangle,
     merge_images_channels,
@@ -18,7 +17,11 @@ from src.image import (
 )
 
 
-def add_leaf_disc(df_leaf_disc: pd.DataFrame, merge_method=ImageMergeMethod.RGB):
+def add_leaf_disc(
+    df_leaf_disc: pd.DataFrame,
+    merge_method=ImageMergeMethod.RGB,
+    debug: dict | None = None,
+):
     try:
         frist_row = df_leaf_disc.iloc[0]
         file_name = f"{frist_row.exp}#I{frist_row.inoc}#P{frist_row.plate}#R{frist_row.row}#C{frist_row.col}#{int(frist_row.cycle_id)}"
@@ -30,8 +33,10 @@ def add_leaf_disc(df_leaf_disc: pd.DataFrame, merge_method=ImageMergeMethod.RGB)
             color_space=merge_method.value[0],
             merge_modes=merge_method.value[1],
         )
+        if debug is not None:
+            debug["merged_image"] = merged_image
         circles = get_circles(
-            merged_image, color_space="hsv", channel="s", resize_factor=8, min_accu=0.10
+            merged_image, color_space="hsv", channel="s", resize_factor=4, min_accu=0.10
         )
         if len(circles["accepted"]) == 1:
             _, cx, cy, r = circles["accepted"][0]
@@ -47,6 +52,8 @@ def add_leaf_disc(df_leaf_disc: pd.DataFrame, merge_method=ImageMergeMethod.RGB)
                 _, cx, cy, r = circles["accepted"][0]
             else:
                 return f"Failed to find main circle {file_name}"
+        if debug is not None:
+            debug["circles"] = circles
         cropped_image = crop_image(
             image=merged_image,
             crop_data=Rectangle.from_circle((cx, cy, 512), ensure_bound=True),
@@ -107,7 +114,7 @@ def add_leaf_disc(df_leaf_disc: pd.DataFrame, merge_method=ImageMergeMethod.RGB)
     except Exception as e:
         return f"Exception {str(e)} while processing {file_name}"
     else:
-        return (cropped_image, df_means)
+        return (cropped_image, df_means, debug)
 
 
 def is_file_ok(path_to_images, file_name):

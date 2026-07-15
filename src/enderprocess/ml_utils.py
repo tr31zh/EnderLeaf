@@ -1,6 +1,19 @@
 import random
 
+import numpy as np
 import pandas as pd
+
+from sklearn.decomposition import PCA
+from sklearn.preprocessing import StandardScaler
+from sklearn.discriminant_analysis import (
+    LinearDiscriminantAnalysis,
+    QuadraticDiscriminantAnalysis,
+)
+
+from matplotlib.figure import Figure
+from plotly.subplots import make_subplots
+import plotly.graph_objects as go
+import plotly.express as px
 
 import torch
 from torch.utils.data import Dataset
@@ -86,7 +99,6 @@ class MaeDataset(Dataset):
                 k=int(len(self.images) * inat_ratio),
             )
             self.images.extend(nat_images)
-            
 
     def __len__(self):
         return len(self.images)
@@ -99,3 +111,332 @@ class MaeDataset(Dataset):
 
     def open_images(self, idx):
         return load_image(image_path=self.images[idx])
+
+
+# DEFAULT_COL_FILTERS = ["morph_", "cl_", "glcm_"]
+DEFAULT_COL_FILTERS = ["cl_", "glcm_"]
+
+
+def filter_columns(
+    data, col_filters: list = DEFAULT_COL_FILTERS, keep_columns: list = []
+):
+    columns = keep_columns[:]
+    for prefix in col_filters:
+        columns.extend([c for c in data.columns if prefix in c])
+    return data[columns]
+
+
+def confidence_ellipse(x, y, n_std=1.96, size=100):
+    """
+    Get the covariance confidence ellipse of *x* and *y*.
+    Parameters
+    ----------
+    x, y : array-like, shape (n, )
+        Input data.
+    n_std : float
+        The number of standard deviations to determine the ellipse's radiuses.
+    size : int
+        Number of points defining the ellipse
+    Returns
+    -------
+    String containing an SVG path for the ellipse
+
+    References (H/T)
+    ----------------
+    https://matplotlib.org/3.1.1/gallery/statistics/confidence_ellipse.html
+    https://community.plotly.com/t/arc-shape-with-path/7205/5
+    """
+    if x.size != y.size:
+        raise ValueError("x and y must be the same size")
+
+    cov = np.cov(x, y)
+    pearson = cov[0, 1] / np.sqrt(cov[0, 0] * cov[1, 1])
+    # Using a special case to obtain the eigenvalues of this
+    # two-dimensionl dataset.
+    ell_radius_x = np.sqrt(1 + pearson)
+    ell_radius_y = np.sqrt(1 - pearson)
+    theta = np.linspace(0, 2 * np.pi, size)
+    ellipse_coords = np.column_stack(
+        [ell_radius_x * np.cos(theta), ell_radius_y * np.sin(theta)]
+    )
+
+    # Calculating the stdandard deviation of x from
+    # the squareroot of the variance and multiplying
+    # with the given number of standard deviations.
+    x_scale = np.sqrt(cov[0, 0]) * n_std
+    x_mean = np.mean(x)
+
+    # calculating the stdandard deviation of y ...
+    y_scale = np.sqrt(cov[1, 1]) * n_std
+    y_mean = np.mean(y)
+
+    translation_matrix = np.tile([x_mean, y_mean], (ellipse_coords.shape[0], 1))
+    rotation_matrix = np.array(
+        [
+            [np.cos(np.pi / 4), np.sin(np.pi / 4)],
+            [-np.sin(np.pi / 4), np.cos(np.pi / 4)],
+        ]
+    )
+    scale_matrix = np.array([[x_scale, 0], [0, y_scale]])
+    ellipse_coords = (
+        ellipse_coords.dot(rotation_matrix).dot(scale_matrix) + translation_matrix
+    )
+
+    path = f"M {ellipse_coords[0, 0]}, {ellipse_coords[0, 1]}"
+    for k in range(1, len(ellipse_coords)):
+        path += f"L{ellipse_coords[k, 0]}, {ellipse_coords[k, 1]}"
+    path += " Z"
+    return path
+
+
+def calc_pca(
+    data,
+    col_filters: list = DEFAULT_COL_FILTERS,
+    keep_columns: list = [],
+    col_names=None,
+    n_components=2,
+):
+    if col_names is None:
+        X = filter_columns(data, col_filters, keep_columns=keep_columns)
+        col_names = X.columns
+    else:
+        X = data[col_names]
+
+    scaler = StandardScaler()
+    scaler.fit(X)
+    X = scaler.transform(X)
+
+    pca = PCA(n_components=min(n_components, X.shape[1] - 1, X.shape[0]))
+    return data, col_names, pca, pca.fit(X).transform(X)
+
+
+def calc_lda(
+    data,
+    target: str,
+    col_filters: list = DEFAULT_COL_FILTERS,
+    keep_columns: list = [],
+    col_names=None,
+):
+    if col_names is None:
+        X = filter_columns(data, col_filters, keep_columns=keep_columns)
+        col_names = X.columns
+    else:
+        X = data[col_names]
+
+    scaler = StandardScaler()
+    scaler.fit(X)
+    X = scaler.transform(X)
+    y = data[target]
+
+    lda = LinearDiscriminantAnalysis()
+    return data, col_names, lda, lda.fit(X, y).transform(X)
+
+
+def calc_qda(
+    data,
+    target: str,
+    col_filters: list = DEFAULT_COL_FILTERS,
+    keep_columns: list = [],
+    col_names=None,
+):
+    if col_names is None:
+        X = filter_columns(data, col_filters, keep_columns=keep_columns)
+        col_names = X.columns
+    else:
+        X = data[col_names]
+
+    scaler = StandardScaler()
+    scaler.fit(X)
+    X = scaler.transform(X)
+    y = data[target]
+
+    qda = QuadraticDiscriminantAnalysis(reg_param=0.5)
+    return data, col_names, qda, qda.fit_transform(X, y)
+
+
+def plot_confidence_ellipses(
+    fig,
+    data: pd.DataFrame,
+    col_name: str,
+    col_index: int | None = None,
+    row_index: int | None = None,
+    ax_1_name: str = "PC1",
+    ax_2_name: str = "PC2",
+):
+    for value, color in zip(data[col_name].unique(), px.colors.qualitative.Plotly):
+        x = data[data[col_name] == value][ax_1_name]
+        y = data[data[col_name] == value][ax_2_name]
+        fig.add_shape(
+            type="path",
+            path=confidence_ellipse(x=x, y=y),
+            opacity=0.2,
+            fillcolor=color,
+            line_color="black",
+            col=col_index,
+            row=row_index,
+        )
+    return fig
+
+
+def plot_scatter(
+    fig,
+    data,
+    draw_confidence_ellipse,
+    col=None,
+    row=None,
+    show_legend: bool = False,
+    pca=None,
+    col_names=None,
+    main_col: str = "treatment",
+):
+    main_cols = list(data[main_col].unique())
+    marker_size = 10 if col is None else 6
+
+    if pca is not None and col_names is not None:
+        loadings = pca.components_.T
+        loadings_pcx = loadings[:, 0] / abs(loadings[:, 0]).max()
+        loadings_pcy = loadings[:, 1] / abs(loadings[:, 1]).max()
+        for i, feature in enumerate(col_names):
+            fig.add_shape(
+                type="line",
+                x0=0,
+                y0=0,
+                x1=loadings_pcx[i],
+                y1=loadings_pcy[i],
+                line=dict(width=4),
+                opacity=0.5,
+                col=col,
+                row=row,
+            )
+            fig.add_annotation(
+                x=loadings_pcx[i],
+                y=loadings_pcy[i],
+                ax=0,
+                ay=0,
+                xanchor="center",
+                yanchor="bottom",
+                text=feature,
+                col=col,
+                row=row,
+            )
+
+    if draw_confidence_ellipse is True:
+        fig = plot_confidence_ellipses(
+            fig=fig, data=data, col_name=main_col, col_index=col, row_index=row
+        )
+
+    for mc_val, color in zip(main_cols, px.colors.qualitative.Plotly):
+        x = data[data[main_col] == mc_val]["PC1"]
+        y = data[data[main_col] == mc_val]["PC2"]
+        fig.add_trace(
+            go.Scatter(
+                x=x,
+                y=y,
+                name=mc_val,
+                marker_color=color,
+                line_color=color,
+                mode="markers",
+                marker_line_width=2,
+                marker_size=marker_size,
+                opacity=0.8,
+                showlegend=show_legend,
+            ),
+            col=col,
+            row=row,
+        )
+    for mc_val, color in zip(main_cols, px.colors.qualitative.Plotly):
+        x = data[data[main_col] == mc_val]["PC1"]
+        y = data[data[main_col] == mc_val]["PC2"]
+        fig.add_trace(
+            go.Scatter(
+                x=[x.mean()],
+                y=[y.mean()],
+                marker_color=color,
+                mode="markers",
+                marker_line_width=2,
+                marker_size=marker_size * 2,
+                marker_symbol="x",
+                showlegend=False,
+                name=mc_val
+            ),
+            col=col,
+            row=row,
+        )
+    return fig
+
+
+def plot_conditions_model(
+    data,
+    pca,
+    pca_pc,
+    col_names,
+    main_col: str = "treatment",
+    title: str = "PCA",
+    ncols=4,
+    facet_col=None,
+    width=800,
+    height=None,
+    plot_loadings: bool = False,
+    draw_confidence_ellipse: bool = False,
+):
+    plot_df = pd.DataFrame(
+        data={
+            main_col: data[main_col].astype(str),
+            "PC1": pca_pc[:, 0] / abs(pca_pc[:, 0]).max(),
+            "PC2": pca_pc[:, 1] / abs(pca_pc[:, 1]).max(),
+        }
+    )
+
+    if facet_col is None:
+        fig = plot_scatter(
+            fig=go.Figure(),
+            data=plot_df,
+            draw_confidence_ellipse=draw_confidence_ellipse,
+            show_legend=True,
+            pca=pca if plot_loadings is True else None,
+            col_names=col_names if plot_loadings is True else None,
+            main_col=main_col,
+        )
+    else:
+        plot_df[facet_col] = data[facet_col]
+        # plot_df = plot_df.sort_values(facet_col)
+        facets = list(plot_df[facet_col].unique())
+        nrows = (
+            len(facets) // ncols
+            if len(facets) % ncols == 0
+            else (len(facets) // ncols) + 1
+        )
+        fig = make_subplots(rows=nrows, cols=ncols, subplot_titles=facets)
+        col, row = 1, 1
+        for facet in facets:
+            fig = plot_scatter(
+                fig=fig,
+                data=plot_df[plot_df[facet_col] == facet].sort_values(main_col),
+                draw_confidence_ellipse=draw_confidence_ellipse,
+                show_legend=True,#(col == 1 and row == 1) or col is None,
+                col=col,
+                row=row,
+                pca=pca if plot_loadings is True else None,
+                col_names=col_names if plot_loadings is True else None,
+                main_col=main_col,
+            )
+            col += 1
+            if col > ncols:
+                col = 1
+                row += 1
+
+    if pca is not None:
+        fig = fig.update_layout(
+            xaxis_title=f"PC1 ({pca.explained_variance_ratio_[0] * 100:.2f}%)",
+            yaxis_title=f"PC2 ({pca.explained_variance_ratio_[1] * 100:.2f}%)",
+            width=width,
+            height=height,
+            title=title,
+        )
+    else:
+        fig = fig.update_layout(width=width, height=height, title=title)
+
+    # fig.update_xaxes(range=[-1.2, 1.2])
+    # fig.update_yaxes(range=[-1.2, 1.2])
+
+    return fig
