@@ -1,0 +1,8 @@
+file_name;sheet;outcome;comment;csv_file_name
+Exp26DM14_inoc3_saisie.xlsx;Infos;False;No header;
+Exp26DM14_inoc3_saisie.xlsx;4dpi;True;success;Exp26DM14_inoc3_saisie_4dpi.csv
+Exp26DM14_inoc3_saisie.xlsx;5dpi;True;success;Exp26DM14_inoc3_saisie_5dpi.csv
+Exp26DM14_inoc3_saisie.xlsx;6dpi;True;success;Exp26DM14_inoc3_saisie_6dpi.csv
+Exp26DM14_inoc3_saisie.xlsx;7dpi;True;success;Exp26DM14_inoc3_saisie_7dpi.csv
+Exp26DM14_inoc3_saisie.xlsx;Codes;False;Missing columns: ['photo', 'oiv', 's', 'sq', 'n', 'fn', 'tn', 'ligne', 'colonne'];
+Exp26DM14_inoc3_saisie.xlsx;Listes;False;No header;
