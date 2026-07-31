@@ -6,11 +6,9 @@ from tqdm import tqdm
 import numpy as np
 import pandas as pd
 
+from src.consts import ODD_NUMBERS, NEEDED_COLUMNS, RENAMED_COLUMNS
 from src.file_utils import read_dataframe, write_dataframe
 from src.draw import plot_rejected_hist
-
-ODD_NUMBERS = [1, 3, 5, 7, 9]
-NEEDED_COLUMNS = ["photo", "oiv", "s", "sq", "n", "fn", "tn", "ligne", "colonne"]
 
 
 @dataclass
@@ -18,6 +16,7 @@ class ExperiemntData:
     extracted_csvs_data: pd.DataFrame
     csv_files: list
     df_raw_merged: pd.DataFrame
+    inconsistent_rows: pd.DataFrame
     inconsistencies: pd.DataFrame
     result: pd.DataFrame
 
@@ -235,12 +234,18 @@ def consistency_checks(df_src):
     }
 
 
-def build_inconsistencies_dataframe(df_source):
-    checks = consistency_checks(df_src=df_source)
-    df_inconsistent = (
-        pd.concat([df_source[~v].assign(because=k) for k, v in checks.items()])[
-            ["experiment", "sheet", "because"]
+def get_inconsistencies(df_source) -> pd.DataFrame:
+    return pd.concat(
+        [
+            df_source[~v].assign(because=k)
+            for k, v in consistency_checks(df_src=df_source).items()
         ]
+    )
+
+
+def build_inconsistencies_dataframe(df_source) -> pd.DataFrame:
+    df_inconsistent = (
+        get_inconsistencies(df_source)[["experiment", "sheet", "because"]]
         .sort_values(["experiment", "sheet", "because"])
         .drop_duplicates()
         .reset_index(drop=True)
@@ -453,10 +458,29 @@ def handle_experiment(src_path, dst_path: Path) -> ExperiemntData:
     )
     csv_files = list(dst_path.glob("*.csv"))
     df_raw_merged = build_raw_merged(csv_files, exclude_pattern="_all")
+
+    index_columns = RENAMED_COLUMNS
+    df_inc = (
+        get_inconsistencies(df_raw_merged)[index_columns + ["because"]]
+        .sort_values(["inoc", "sheet", "plaque", "ligne", "colonne"])
+        .drop_duplicates()
+    )
+    causes = df_inc.because.unique()
+
     return ExperiemntData(
         extracted_csvs_data=df_result,
         csv_files=csv_files,
         df_raw_merged=df_raw_merged,
+        inconsistent_rows=pd.concat(
+            [df_inc[df_inc.because == cause].assign(**{cause: 1}) for cause in causes]
+        )
+        .drop(["because", "image_name"], axis=1)
+        .groupby(
+            ["experiment", "inoc", "sheet", "plaque", "ligne", "colonne"], dropna=False
+        )
+        .sum()
+        .reset_index()
+        .assign(**{cause: lambda x: x[cause].astype(bool) for cause in causes}),
         inconsistencies=build_inconsistencies_dataframe(df_raw_merged),
         result=clean_merged_dataframe(df_raw_merged)
         .rename(columns={"plaque": "plate", "ligne": "row", "colonne": "col"})
@@ -547,7 +571,7 @@ def merge_data(
     path_to_annotations: Path,
     path_to_image_data: Path,
     fix_indexing: bool,
-    exp_name:str,
+    exp_name: str,
     path_to_exp_data: Path | None = None,
 ):
     df_annotations = add_leaf_id(read_dataframe(path_to_annotations))
@@ -639,4 +663,82 @@ def merge_data(
         annotations=df_annotations,
         annotated_images=df_annotated_images,
         all_images=df_image_exp_info,
+    )
+
+
+def get_ts_sporulation_errors(df: pd.DataFrame) -> pd.DataFrame:
+    df = df[df.dpi > 3][["leaf_id", "dpi", "sporulation"]].pivot_table(
+        values="sporulation", index="leaf_id", columns="dpi"
+    )
+    return df[(df[4] > df[5]) | (df[5] > df[6]) | (df[6] > df[7])].reset_index()
+
+
+def get_ts_densite_sporulation_errors(df: pd.DataFrame) -> pd.DataFrame:
+    df = df[df.dpi > 3][["leaf_id", "dpi", "densite_sporulation"]].pivot_table(
+        values="densite_sporulation", index="leaf_id", columns="dpi"
+    )
+    return df[(df[4] < df[5]) | (df[5] < df[6]) | (df[6] < df[7])].reset_index()
+
+
+def get_ts_necrose_errors(df: pd.DataFrame) -> pd.DataFrame:
+    df = df[df.dpi > 3][["leaf_id", "dpi", "necrose"]].pivot_table(
+        values="necrose", index="leaf_id", columns="dpi"
+    )
+    return df[(df[4] > df[5]) | (df[5] > df[6]) | (df[6] > df[7])].reset_index()
+
+
+def get_ts_taille_necrose_errors(df: pd.DataFrame) -> pd.DataFrame:
+    df = df[df.dpi > 3][["leaf_id", "dpi", "taille_necrose"]].pivot_table(
+        values="taille_necrose", index="leaf_id", columns="dpi"
+    )
+    return df[(df[4] < df[5]) | (df[5] < df[6]) | (df[6] < df[7])].reset_index()
+
+
+def get_ts_surface_necrose_errors(df: pd.DataFrame) -> pd.DataFrame:
+    df = df[df.dpi > 3][["leaf_id", "dpi", "surface_necrosee"]].pivot_table(
+        values="surface_necrosee", index="leaf_id", columns="dpi"
+    )
+    return df[(df[4] < df[5]) | (df[5] < df[6]) | (df[6] < df[7])].reset_index()
+
+
+def get_ts_oiv_errors(df: pd.DataFrame) -> pd.DataFrame:
+    df = df[df.dpi > 3][["leaf_id", "dpi", "oiv"]].pivot_table(
+        values="oiv", index="leaf_id", columns="dpi"
+    )
+    return df[(df[4] < df[5]) | (df[5] < df[6]) | (df[6] < df[7])].reset_index()
+
+
+def get_ts_errors(df: pd.DataFrame) -> pd.DataFrame:
+    return (
+        pd.concat(
+            [
+                get_ts_sporulation_errors(df).assign(sporulation=1),
+                get_ts_densite_sporulation_errors(df).assign(densite_sporulation=1),
+                get_ts_necrose_errors(df).assign(necrose=1),
+                get_ts_surface_necrose_errors(df).assign(surface_necrosee=1),
+                get_ts_taille_necrose_errors(df).assign(taille_necrose=1),
+                get_ts_oiv_errors(df).assign(oiv=1),
+            ]
+        )[
+            [
+                "leaf_id",
+                "sporulation",
+                "densite_sporulation",
+                "necrose",
+                "surface_necrosee",
+                "taille_necrose",
+                "oiv",
+            ]
+        ]
+        .groupby("leaf_id")
+        .sum()
+        .reset_index()
+        .assign(err_count=lambda x: x.sum(axis=1, numeric_only=True).astype(int))
+        .assign(sporulation=lambda x: x.sporulation.astype(bool))
+        .assign(densite_sporulation=lambda x: x.densite_sporulation.astype(bool))
+        .assign(necrose=lambda x: x.necrose.astype(bool))
+        .assign(surface_necrosee=lambda x: x.surface_necrosee.astype(bool))
+        .assign(taille_necrose=lambda x: x.taille_necrose.astype(bool))
+        .assign(oiv=lambda x: x.oiv.astype(bool))
+        .sort_values("leaf_id")
     )

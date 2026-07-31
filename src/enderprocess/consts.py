@@ -76,3 +76,22 @@ class ImageMergeMethod(Enum):
         "ycrcb",
         [ImageMergeMode.MIN, ImageMergeMode.MEDIAN, ImageMergeMode.MEDIAN],
     )
+
+
+ODD_NUMBERS = [1, 3, 5, 7, 9]
+NEEDED_COLUMNS = ["photo", "oiv", "s", "sq", "n", "fn", "tn", "ligne", "colonne"]
+RENAMED_COLUMNS = [
+    "experiment",
+    "inoc",
+    "plaque",
+    "sheet",
+    "ligne",
+    "colonne",
+    "image_name",
+    "oiv",
+    "sporulation",
+    "surface_necrosee",
+    "necrose",
+    "densite_sporulation",
+    "taille_necrose",
+]
