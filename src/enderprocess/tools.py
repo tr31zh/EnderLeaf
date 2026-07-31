@@ -2,11 +2,12 @@ import time
 import logging
 from functools import wraps
 from dataclasses import dataclass
+from datetime import datetime as dt
 
 from rich.pretty import pprint
 import cv2
 
-from src.consts import LOG_PRINT_MODE
+from src.consts import LOG_PRINT_MODE, TIME_FORMAT
 
 
 def lcl_print(out_str: str):
@@ -34,6 +35,10 @@ def timeit(func):
     return timeit_wrapper
 
 
+def format_datetime(t=None, time_format=TIME_FORMAT):
+    return dt.now().strftime(time_format) if t is None else t.strftime(time_format)
+
+
 @dataclass
 class Circle:
     x: float
@@ -42,6 +47,11 @@ class Circle:
 
     def __repr__(self):
         return f"cx:{self.cx}|cy:{self.cy}|r:{self.r}"
+
+    def draw(self, image, color, thickness):
+        return cv2.circle(
+            image, (int(self.x), int(self.y)), int(self.r), color, thickness
+        )
 
 
 @dataclass

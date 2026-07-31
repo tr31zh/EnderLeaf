@@ -1,10 +1,91 @@
 from pathlib import Path
+from dataclasses import dataclass
+
+from tqdm import tqdm
 
 import numpy as np
 import pandas as pd
 
+from src.file_utils import read_dataframe, write_dataframe
+from src.draw import plot_rejected_hist
+
 ODD_NUMBERS = [1, 3, 5, 7, 9]
 NEEDED_COLUMNS = ["photo", "oiv", "s", "sq", "n", "fn", "tn", "ligne", "colonne"]
+
+
+@dataclass
+class ExperiemntData:
+    extracted_csvs_data: pd.DataFrame
+    csv_files: list
+    df_raw_merged: pd.DataFrame
+    inconsistencies: pd.DataFrame
+    result: pd.DataFrame
+
+    def plot_result(self):
+        return plot_rejected_hist(self.extracted_csvs_data)
+
+    def show_inconsistencies_count(self):
+        cols = [
+            "sporulation_oob",
+            "sporulation_ds_inc",
+            "densite_sporulation_oob",
+            "necrose_oob",
+            "necrose_sn_inc",
+            "necrose_tn_inc",
+            "taille_necrose_oob",
+            "surface_necrosee_oob",
+            "oiv_oob",
+            "oiv_s_inc",
+            "ligne_oob",
+        ]
+
+        return pd.DataFrame(
+            data={
+                "Inconsistency type count": [
+                    build_inconsistencies_dataframe(self.df_raw_merged)[col].sum()
+                    for col in cols
+                ]
+            },
+            index=cols,
+        )
+
+    def save_result(self, path: Path):
+        return write_dataframe(df=self.result, path=path)
+
+
+@dataclass
+class ImageExpData:
+    annotations: pd.DataFrame
+    annotated_images: pd.DataFrame
+    all_images: pd.DataFrame
+
+    def errors(self):
+        df_errors = pd.DataFrame(
+            self.annotations[
+                [
+                    "leaf_id",
+                    "gen",
+                    "cpm",
+                    "type",
+                    "plante",
+                    "souche",
+                    "tube",
+                    "x",
+                    "validation",
+                    "bloc",
+                    "plvt",
+                    "ordre",
+                    "y",
+                ]
+            ]
+            .drop_duplicates()
+            .leaf_id.value_counts()
+        )
+        return self.annotations[
+            self.annotations.leaf_id.isin(
+                df_errors[df_errors["count"] > 1].reset_index().leaf_id
+            )
+        ].sort_values(["leaf_id", "sheet"])
 
 
 def check_list_in_list(required_columns, available_columns):
@@ -117,25 +198,6 @@ consistency_checks_list = [
     "oiv_s_inc",
     "ligne_oob",
 ]
-
-
-def ensure_folder(forced_path, return_string: bool = True):
-    path = forced_path.parent
-    if path.is_dir() is False:
-        path.mkdir(parents=True, exist_ok=True)
-    return str(forced_path) if return_string is True else forced_path
-
-
-def read_dataframe(path, sep=";") -> pd.DataFrame:
-    try:
-        return pd.read_csv(filepath_or_buffer=str(path), sep=sep)
-    except:
-        return None
-
-
-def write_dataframe(df: pd.DataFrame, path, sep=";") -> pd.DataFrame:
-    df.to_csv(path_or_buf=ensure_folder(path, return_string=True), sep=sep, index=False)
-    return df
 
 
 def consistency_checks(df_src):
@@ -362,7 +424,7 @@ def handle_excel(file_path: Path, path_to_csvs: Path):
                 )
                 for sheet_name in excel_file.sheet_names
             ]
-        )
+        ).sort_values(["file_name", "sheet"])
     except Exception as e:
         return get_sheet_result(
             file=file_path,
@@ -372,10 +434,34 @@ def handle_excel(file_path: Path, path_to_csvs: Path):
         )
 
 
-def build_raw_merged(lcl_csv_files):
+def build_raw_merged(lcl_csv_files: list, exclude_pattern: str | None = None):
     common_columns = get_common_columns(lcl_csv_files)
     return pd.concat(
-        [read_dataframe(filepath)[common_columns] for filepath in lcl_csv_files]
+        [
+            read_dataframe(filepath)[common_columns]
+            for filepath in lcl_csv_files
+            if exclude_pattern is None or exclude_pattern not in filepath.stem
+        ]
+    )
+
+
+def handle_experiment(src_path, dst_path: Path) -> ExperiemntData:
+    df_result = pd.concat(
+        handle_excel(lef, path_to_csvs=dst_path)
+        for lef in tqdm(list(src_path.rglob("*.xlsx")), desc="Filtering Escel sheets")
+        if lef.stem.startswith("~") is False
+    )
+    csv_files = list(dst_path.glob("*.csv"))
+    df_raw_merged = build_raw_merged(csv_files, exclude_pattern="_all")
+    return ExperiemntData(
+        extracted_csvs_data=df_result,
+        csv_files=csv_files,
+        df_raw_merged=df_raw_merged,
+        inconsistencies=build_inconsistencies_dataframe(df_raw_merged),
+        result=clean_merged_dataframe(df_raw_merged)
+        .rename(columns={"plaque": "plate", "ligne": "row", "colonne": "col"})
+        .drop(["image_name"], axis=1)
+        .sort_values(["experiment", "inoc", "plate", "date", "row", "col"]),
     )
 
 
@@ -442,3 +528,115 @@ def sample_dataframe(df, sample_column, sample_count, sort_column):
         smpl = smpl.sort_values(sort_column)
 
     return smpl
+
+
+def add_leaf_id(df):
+    return df.assign(
+        leaf_id=lambda x: "I"
+        + x.inoc.astype(str)
+        + "P"
+        + x.plate.astype(str)
+        + "R"
+        + x.row.astype(str)
+        + "C"
+        + x.col.astype(str)
+    ).assign(leaf_id=lambda x: x.leaf_id.str.lower().str.replace("-", ""))
+
+
+def merge_data(
+    path_to_annotations: Path,
+    path_to_image_data: Path,
+    fix_indexing: bool,
+    exp_name:str,
+    path_to_exp_data: Path | None = None,
+):
+    df_annotations = add_leaf_id(read_dataframe(path_to_annotations))
+    df_image_data = read_dataframe(path_to_image_data)
+    df_image_data = df_image_data[df_image_data.exp == exp_name]
+    if fix_indexing is True:
+        row = df_image_data.row
+        col = df_image_data.col
+        df_image_data = df_image_data.assign(col=row, row=col.str.lower())
+    df_image_data = add_leaf_id(df_image_data)
+
+    df_annotated_images = pd.merge(
+        df_annotations,
+        df_image_data,
+        on=["leaf_id", "inoc", "date", "plate", "col", "row"],
+        suffixes=["", "_tbd"],
+        how="left",
+    )
+    df_annotated_images = (
+        pd.concat(
+            [
+                df_annotated_images,
+                df_image_data[
+                    df_image_data.leaf_id.isin(df_annotated_images.leaf_id)
+                    & ~df_image_data.cycle_id.isin(df_annotated_images.cycle_id)
+                ]
+                .merge(
+                    df_annotations[
+                        [
+                            "leaf_id",
+                            "gen",
+                            "cpm",
+                            "type",
+                            "plante",
+                            "souche",
+                            "feuille",
+                            "num",
+                        ]
+                    ],
+                    on="leaf_id",
+                    how="left",
+                )
+                .drop_duplicates(),
+            ]
+        )
+        .drop(
+            [
+                "experiment",
+                "sheet",
+                "dpi",
+                "tube",
+                "x",
+                "validation",
+                "bloc",
+                "plvt",
+                "ordre",
+                "y",
+            ],
+            axis=1,
+        )
+        .sort_values(["leaf_id", "date"])
+        .reset_index(drop=True)
+        .assign(oiv=lambda x: x.oiv.fillna(9))
+        .assign(sporulation=lambda x: x.sporulation.fillna(0))
+        .assign(necrose=lambda x: x.necrose.fillna(0))
+        .assign(
+            dpi=lambda x: (
+                pd.to_datetime(x.date)
+                - pd.to_datetime(x.groupby("leaf_id").date.transform("min"))
+            ).dt.days
+        )
+    )
+
+    if path_to_exp_data is not None:
+        df_image_exp_info = pd.merge(
+            df_image_data,
+            read_dataframe(path_to_exp_data)
+            .drop(["Unnamed: 0", "experience", "ligne"], axis=1)
+            .rename(columns={"plaque": "plate", "alpha_line": "row", "colonne": "col"})
+            .assign(row=lambda x: x.row.str.lower()),
+            on=["plate", "col", "row"],
+            suffixes=["", "_tbd"],
+            how="left",
+        ).sort_values(["inoc", "plate", "date", "row", "col"])
+    else:
+        df_image_exp_info = df_image_data
+
+    return ImageExpData(
+        annotations=df_annotations,
+        annotated_images=df_annotated_images,
+        all_images=df_image_exp_info,
+    )

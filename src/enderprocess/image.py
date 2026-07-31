@@ -42,6 +42,31 @@ def load_image(image_path: Path, rgb: bool = True) -> np.ndarray:
         return None
 
 
+def load_row(
+    row,
+    root: str = PT_DI_SEGMENTED,
+    annotation: list | None = None,
+    font_scale: float = 1,
+    colour: tuple = (255, 255, 255),
+):
+    exp = row.exp if "exp" in row else row.experiment
+    image = load_image(
+        root.joinpath(exp, f"I{row.inoc}").joinpath(row.file_name).with_suffix(".png")
+    )
+    if annotation is not None:
+        cv2.putText(
+            image,
+            ", ".join(f"{k}:{row[k]:.3f}" for k in annotation),
+            (40, 40),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            font_scale,
+            colour,
+            3,
+            cv2.LINE_AA,
+        )
+    return image
+
+
 def to_pil(image, size: tuple = None) -> Image:
     """Converts image from OpenCV (RGB) format to Pillow format
 
@@ -382,7 +407,7 @@ def get_circles(
         ),
         img_width=im_width,
         img_height=im_height,
-        min_accu=min_accu
+        min_accu=min_accu,
     )
     return {
         k: [

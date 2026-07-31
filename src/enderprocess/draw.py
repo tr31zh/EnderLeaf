@@ -3,6 +3,10 @@ import cv2
 import numpy as np
 from matplotlib.figure import Figure
 
+import plotly.graph_objects as go
+import plotly.express as px
+
+
 import torch
 
 from src.consts import (
@@ -107,4 +111,38 @@ def mae_demo_one_image(img, model):
             )
 
     fig.tight_layout()
+    return fig
+
+
+def plot_rejected_hist(df_src, height=600):
+    fig = px.histogram(
+        data_frame=df_src.sort_values(["comment"]),
+        x="comment",
+        color="comment",
+        # width=1000,
+        height=height,
+        text_auto=True,
+    ).update_layout(
+        font=dict(
+            family="Courier New, monospace",
+            size=14,
+        ),
+        xaxis=go.layout.XAxis(title="Time", showticklabels=False),
+        xaxis_visible=False,
+        legend=dict(xanchor="center", yanchor="top", y=-0.1, x=0.3),
+    )
+
+    fig.add_annotation(
+        dict(
+            x=0.1,
+            y=-0.12,
+            showarrow=False,
+            text=f"From {df_src.shape[0]} sheets available {df_src[df_src.comment == 'success'].shape[0]} were successfully loaded",
+            textangle=0,
+            xanchor="left",
+            xref="paper",
+            yref="paper",
+        )
+    )
+
     return fig

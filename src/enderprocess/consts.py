@@ -22,6 +22,7 @@ PT_DI_SEGMENTED = PT_DI_IMAGES.joinpath("segmented")
 PT_DI_NATURALIST = PT_DI_IMAGES.joinpath("inaturalist")
 
 PT_DI_CSVS = PT_DATAIN.joinpath("csv")
+PT_DI_EXCELS = PT_DATAIN.joinpath("excels")
 
 PT_DO_CHECKPOINTS = PT_DATAOUT.joinpath("checkpoints")
 PT_DO_CHKPT_IGNITE = PT_DO_CHECKPOINTS.joinpath("ignite")
@@ -39,6 +40,7 @@ LOG_PRINT_MODE: str | None = "log"
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406])
 IMAGENET_STD = np.array([0.229, 0.224, 0.225])
 
+TIME_FORMAT = "%Y%m%d%H%M%S"
 
 # Colorblind safe colors
 C_CBF_GREEN = (115, 158, 0)[::-1]
