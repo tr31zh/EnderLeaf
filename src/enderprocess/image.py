@@ -49,21 +49,24 @@ def load_row(
     font_scale: float = 1,
     colour: tuple = (255, 255, 255),
 ):
-    exp = row.exp if "exp" in row else row.experiment
-    image = load_image(
-        root.joinpath(exp, f"I{row.inoc}").joinpath(row.file_name).with_suffix(".png")
-    )
-    if annotation is not None:
-        cv2.putText(
-            image,
-            ", ".join(f"{k}:{row[k]:.3f}" for k in annotation),
-            (40, 40),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            font_scale,
-            colour,
-            3,
-            cv2.LINE_AA,
+    try:
+        exp = row.exp if "exp" in row else row.experiment
+        image = load_image(
+            root.joinpath(exp, f"I{row.inoc}").joinpath(row.file_name).with_suffix(".png")
         )
+        if annotation is not None:
+            cv2.putText(
+                image,
+                ", ".join(f"{k}:{row[k]:.4f}" for k in annotation),
+                (0, 60),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                font_scale,
+                colour,
+                3,
+                cv2.LINE_AA,
+            )
+    except:
+        image = np.zeros((200,200,3))
     return image
 
 
