@@ -29,6 +29,9 @@ PT_DO_CHKPT_IGNITE = PT_DO_CHECKPOINTS.joinpath("ignite")
 PT_DO_CHKPT_MLFLOW = PT_DO_CHECKPOINTS.joinpath("mlflow")
 PT_DO_CHKPT_MLFLOW_TEST = PT_DO_CHECKPOINTS.joinpath("mlflow_test")
 
+PT_DO_IMAGES = PT_DATAOUT.joinpath("images")
+PT_DO_PLATES = PT_DO_IMAGES.joinpath("plates")
+
 PT_TMP_SEQUENCE = PT_TMP.joinpath("sequence")
 PT_TMP_CHECKPOINT = PT_TMP.joinpath("checkpoints")
 PT_TMP_CHK_IGNITE = PT_TMP_CHECKPOINT.joinpath("ignite")

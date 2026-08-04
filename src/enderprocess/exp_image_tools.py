@@ -30,6 +30,7 @@ from src.image import (
 )
 from src.file_utils import ensure_folder, write_dataframe, read_dataframe
 from src.file_utils import read_dataframe
+from src.exp_data_tools import fix_indexing
 from src.segment_leaf_disc import get_predictor, filter_contours, predict_mask
 
 
@@ -190,8 +191,7 @@ def add_leaf_disc(
 
 
 def create_leaf_discs(
-    metadata: pd.DataFrame,
-    path_to_csv: Path,
+    metadata: pd.DataFrame, path_to_csv: Path, segment_images: bool = True
 ) -> dict:
     errors = {"error": [], "file_name": [], "cycle_id": [], "step": []}
     predictor = get_predictor()
@@ -257,37 +257,37 @@ def create_leaf_discs(
             errors["step"].append("Copy cropped image")
 
         # Predict mask
-        if segmented_file_full_path.is_file() is True:
-            continue
-        try:
-            mask = filter_contours(
-                predict_mask(predictor, image, multimask_output=False)
-            )
-            segmented_image = cv2.copyTo(image, mask)
-            obj, mask = prepare_analysis(mask)
-            segmented_image = crop_image(
-                segmented_image,
-                Rectangle(
-                    top=obj[obj[:, :, 1].argmin()][0][1],
-                    bottom=obj[obj[:, :, 1].argmax()][0][1],
-                    left=obj[obj[:, :, 0].argmin()][0][0],
-                    right=obj[obj[:, :, 0].argmax()][0][0],
-                ),
-            )
+        if segmented_file_full_path.is_file() is False and segment_images is True:
+            try:
+                mask = filter_contours(
+                    predict_mask(predictor, image, multimask_output=False)
+                )
+                segmented_image = cv2.copyTo(image, mask)
+                obj, mask = prepare_analysis(mask)
+                segmented_image = crop_image(
+                    segmented_image,
+                    Rectangle(
+                        top=obj[obj[:, :, 1].argmin()][0][1],
+                        bottom=obj[obj[:, :, 1].argmax()][0][1],
+                        left=obj[obj[:, :, 0].argmin()][0][0],
+                        right=obj[obj[:, :, 0].argmax()][0][0],
+                    ),
+                )
 
-            # Save data
-            ensure_folder(segmented_target_folder)
-            cv2.imwrite(
-                filename=str(segmented_file_full_path),
-                img=cv2.cvtColor(segmented_image, cv2.COLOR_RGB2BGR),
-            )
-            df_segmented_data = pd.concat([df_segmented_data, data])
-            write_dataframe(df=df_segmented_data, path=path_to_csv)
-        except Exception as e:
-            errors["error"].append(str(e))
-            errors["file_name"].append(file_name)
-            errors["cycle_id"].append(cycle_id)
-            errors["step"].append("Segmentation")
+                # Save data
+                ensure_folder(segmented_target_folder)
+                cv2.imwrite(
+                    filename=str(segmented_file_full_path),
+                    img=cv2.cvtColor(segmented_image, cv2.COLOR_RGB2BGR),
+                )
+            except Exception as e:
+                errors["error"].append(str(e))
+                errors["file_name"].append(file_name)
+                errors["cycle_id"].append(cycle_id)
+                errors["step"].append("Segmentation")
+                continue
+        df_segmented_data = pd.concat([df_segmented_data, data])
+        write_dataframe(df=df_segmented_data, path=path_to_csv)
 
     df_errors = pd.DataFrame(errors)
     if len(df_errors) > 0:
@@ -336,51 +336,6 @@ def get_plates(df, exp, inoc, date):
         .plate.sort_values()
         .unique()
     )
-
-
-def draw_plate(df: pd.DataFrame, kind: str):
-    fig = Figure(figsize=(18, 18))
-    axii = fig.subplots(nrows=9, ncols=9)
-    padder = A.PadIfNeeded(min_height=1024, min_width=1024)
-
-    for _, line in df.iterrows():
-        row = line.row
-        col = line.col
-        if isinstance(row, str):
-            row = ord(row) - 64
-        if isinstance(col, str):
-            col = ord(col) - 64
-        row -= 1
-        col -= 1
-        ax = axii[row, col]
-        ax.imshow(
-            # cv2.rotate(
-            padder(
-                image=load_row(
-                    row=line,
-                    root=PT_DI_CROPPED if kind == "raw" else PT_DI_SEGMENTED,
-                )
-            )["image"]
-            #     cv2.ROTATE_90_CLOCKWISE,
-            # )
-        )
-        t = ax.text(
-            0,
-            0,
-            f"{line.row}, {line.col}",
-            ha="left",
-            va="top",
-            fontsize=12,
-            color="white",
-        )
-        t.set_bbox(dict(facecolor="black", alpha=1, edgecolor="red"))
-
-    for ax in axii.flat:
-        ax.set_axis_off()
-
-    fig.tight_layout()
-    fig.subplots_adjust(wspace=0, hspace=0)
-    return fig
 
 
 def get_leaf_disc_reviewer(
@@ -523,6 +478,19 @@ def get_leaf_disc_reviewer(
                 ]
             )
 
+            _, cx, cy, r = circles["accepted"][0]
+            img_cycle_id.extend(
+                pn.pane.Image(
+                    to_pil(
+                        crop_image(
+                            image, crop_data=Rectangle.from_circle((cx, cy, 512))
+                        )
+                    ),
+                    sizing_mode="scale_width",
+                )
+                for image in debug["src_images"]
+            )
+
             img_cycle_id.append(
                 pn.pane.Image(to_pil(merged_image), sizing_mode="scale_width")
             )
@@ -568,6 +536,86 @@ def get_leaf_disc_reviewer(
     )
 
 
+def get_plate(
+    df: pd.DataFrame,
+    exp: str | None = None,
+    inoc: int | None = None,
+    date: str | None = None,
+    plate_number: int | None = None,
+    fix_index: bool = True,
+):
+    if exp is not None:
+        df = df[df.exp == exp]
+    if inoc is not None:
+        df = df[df.inoc == inoc]
+    if date is not None:
+        df = df[df.date == date]
+    if plate_number is not None:
+        df = df[df.plate == plate_number]
+    if fix_index is True:
+        df = fix_indexing(df)
+    return df
+
+
+def draw_plate(df: pd.DataFrame, kind: str, fig_size=(18, 18), font_size=12):
+    fig = Figure(figsize=fig_size)
+    axii = fig.subplots(nrows=9, ncols=9)
+    padder = A.PadIfNeeded(min_height=1024, min_width=1024)
+
+    for _, line in df.iterrows():
+        row = line.row
+        col = line.col
+        if isinstance(row, str):
+            row = ord(row) - 64
+        if isinstance(col, str):
+            col = ord(col) - 64
+        row -= 1
+        col -= 1
+        ax = axii[row, col]
+        ax.imshow(
+            # cv2.rotate(
+            padder(
+                image=load_row(
+                    row=line,
+                    root=PT_DI_CROPPED if kind == "raw" else PT_DI_SEGMENTED,
+                )
+            )["image"]
+            #     cv2.ROTATE_90_CLOCKWISE,
+            # )
+        )
+        t = ax.text(
+            0,
+            0,
+            f"{line.row}, {line.col}",
+            ha="left",
+            va="top",
+            fontsize=font_size,
+            color="white",
+        )
+        t.set_bbox(dict(facecolor="black", alpha=1, edgecolor="red"))
+
+    for ax in axii.flat:
+        ax.set_axis_off()
+
+    fig.tight_layout()
+    fig.subplots_adjust(wspace=0, hspace=0)
+    return fig
+
+
+def save_plates(
+    df: pd.DataFrame, dst_path: Path, kind: str = "raw", fig_size=(18, 18), font_size=12
+):
+    ensure_folder(dst_path)
+    for job_ts in tqdm(df.job_ts.unique()):
+        df_plate = df[df.job_ts == job_ts]
+        info = df_plate.iloc[0]
+        draw_plate(df_plate, kind, fig_size, font_size).savefig(
+            dst_path.joinpath(
+                f"{info.exp}#{info.inoc}#{info.date}#{info.plate}"
+            ).with_suffix(".png")
+        )
+
+
 def get_plate_reviewer(df) -> pn.Column:
     sel_pv_exp = pn.widgets.Select(
         name="Experiment", options=list(df.exp.unique()), width=150
@@ -608,30 +656,20 @@ def get_plate_reviewer(df) -> pn.Column:
     def on_date_changed(date):
         sel_pv_plate.options = get_plates(df, sel_pv_exp.value, sel_pv_inoc.value, date)
 
-    def get_plate(fix_index: bool):
-        df_job_ts = df[
-            df.job_ts
-            == df[
-                (df.exp == sel_pv_exp.value)
-                & (df.inoc == sel_pv_inoc.value)
-                & (df.date == sel_pv_date.value)
-                & (df.plate == sel_pv_plate.value)
-            ]
-            .iloc[0]
-            .job_ts
-        ]
-        if fix_index is True:
-            row = df_job_ts.col
-            col = df_job_ts.row
-            df_job_ts = df_job_ts.assign(col=col, row=row)
-        return df_job_ts
-
     @pn.depends(sel_pv_plate.param.value, sel_pv_draw_mode.param.value, watch=True)
     def on_plate_changed(plate, draw_mode):
         ls_pv_working.visible = True
         try:
             plt_pv_fixed_plate.object = draw_plate(
-                get_plate(fix_index=True), kind=draw_mode
+                get_plate(
+                    df=df,
+                    exp=sel_pv_exp.value,
+                    inoc=sel_pv_inoc.value,
+                    date=sel_pv_date.value,
+                    plate_number=sel_pv_plate.value,
+                    fix_index=True,
+                ),
+                kind=draw_mode,
             )
         finally:
             ls_pv_working.visible = False

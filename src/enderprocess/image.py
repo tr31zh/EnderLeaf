@@ -52,7 +52,9 @@ def load_row(
     try:
         exp = row.exp if "exp" in row else row.experiment
         image = load_image(
-            root.joinpath(exp, f"I{row.inoc}").joinpath(row.file_name).with_suffix(".png")
+            root.joinpath(exp, f"I{row.inoc}")
+            .joinpath(row.file_name)
+            .with_suffix(".png")
         )
         if annotation is not None:
             cv2.putText(
@@ -66,7 +68,7 @@ def load_row(
                 cv2.LINE_AA,
             )
     except:
-        image = np.zeros((200,200,3))
+        image = np.zeros((200, 200, 3))
     return image
 
 
@@ -710,20 +712,26 @@ def get_image_data(
     Returns:
         dict: Image data
     """
-    image = load_image(
-        PT_DI_SEGMENTED.joinpath(row.exp, f"I{row.inoc}")
-        .joinpath(row.file_name)
-        .with_suffix(".png")
-    )
-    mask = get_mask(image)
-    return (
-        {"file_name": row.file_name}
-        | get_morph_data(mask=mask)
-        | get_masked_color_data(image=image, mask=mask)
-        | get_masked_glcm_data(
-            image=image, mask=mask, distances=distances, angles=angles
+    try:
+        image = load_image(
+            PT_DI_SEGMENTED.joinpath(row.exp, f"I{row.inoc}")
+            .joinpath(row.file_name)
+            .with_suffix(".png")
         )
-    )
+        mask = get_mask(image)
+        result = (
+            {"file_name": row.file_name}
+            | get_morph_data(mask=mask)
+            | get_masked_color_data(image=image, mask=mask)
+            | get_masked_glcm_data(
+                image=image, mask=mask, distances=distances, angles=angles
+            )
+        )
+    except Exception as e:
+        print(f"{row.file_name}: {str(e)}")
+        return None
+    else:
+        return result
 
 
 def embed_image_data(

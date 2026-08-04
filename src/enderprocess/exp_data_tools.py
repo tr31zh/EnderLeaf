@@ -87,6 +87,12 @@ class ImageExpData:
         ].sort_values(["leaf_id", "sheet"])
 
 
+def fix_indexing(df) -> pd.DataFrame:
+    row = df.col
+    col = df.row
+    return df.assign(col=col, row=row)
+
+
 def check_list_in_list(required_columns, available_columns):
     failures = []
     for rc in required_columns:
