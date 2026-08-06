@@ -715,6 +715,7 @@ def get_ts_oiv_errors(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def get_ts_errors(df: pd.DataFrame) -> pd.DataFrame:
+    df = df[~df.ignore_errors]
     return (
         pd.concat(
             [
