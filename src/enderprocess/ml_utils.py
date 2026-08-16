@@ -14,6 +14,7 @@ from matplotlib.figure import Figure
 from plotly.subplots import make_subplots
 import plotly.graph_objects as go
 import plotly.express as px
+import plotnine as gg
 
 import torch
 from torch.utils.data import Dataset
@@ -195,6 +196,7 @@ def calc_pca(
     keep_columns: list = [],
     col_names=None,
     n_components=2,
+    **kwargs,
 ):
     if col_names is None:
         X = filter_columns(data, col_filters, keep_columns=keep_columns)
@@ -216,6 +218,7 @@ def calc_lda(
     col_filters: list = DEFAULT_COL_FILTERS,
     keep_columns: list = [],
     col_names=None,
+    n_components=None,
 ):
     if col_names is None:
         X = filter_columns(data, col_filters, keep_columns=keep_columns)
@@ -252,6 +255,37 @@ def calc_qda(
 
     qda = QuadraticDiscriminantAnalysis(reg_param=0.5)
     return data, col_names, qda, qda.fit_transform(X, y)
+
+
+def get_model_df(
+    df: pd.DataFrame,
+    model: str,
+    df_cols: list,
+    target: str | None = None,
+    col_filters: list = DEFAULT_COL_FILTERS,
+    keep_columns: list = [],
+    col_names=None,
+    n_components=2,
+) -> pd.DataFrame:
+    match model.lower():
+        case "pca":
+            func = calc_pca
+        case "lda":
+            func = calc_lda
+        case _:
+            raise NotImplementedError(f"Unknown model {model}")
+    data, columns, model, pc = func(
+        data=df,
+        target=target,
+        col_names=col_names,
+        col_filters=col_filters,
+        keep_columns=keep_columns,
+        n_components=n_components,
+    )
+    return pd.DataFrame(
+        data={c: data[c] for c in df_cols}
+        | {f"PC{x+1}": pc[:, x] / abs(pc[:, x]).max() for x in range(n_components)}
+    )
 
 
 def plot_confidence_ellipses(
@@ -357,7 +391,7 @@ def plot_scatter(
                 marker_size=marker_size * 2,
                 marker_symbol="x",
                 showlegend=False,
-                name=mc_val
+                name=mc_val,
             ),
             col=col,
             row=row,
@@ -413,7 +447,7 @@ def plot_conditions_model(
                 fig=fig,
                 data=plot_df[plot_df[facet_col] == facet].sort_values(main_col),
                 draw_confidence_ellipse=draw_confidence_ellipse,
-                show_legend=True,#(col == 1 and row == 1) or col is None,
+                show_legend=True,  # (col == 1 and row == 1) or col is None,
                 col=col,
                 row=row,
                 pca=pca if plot_loadings is True else None,
