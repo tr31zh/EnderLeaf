@@ -81,6 +81,11 @@ class ImageMergeMethod(Enum):
     )
 
 
+class MonotonicDirection(Enum):
+    INCREASING = "INCREASING"
+    DECREASING = "DECREASING"
+
+
 ODD_NUMBERS = [1, 3, 5, 7, 9]
 NEEDED_COLUMNS = ["photo", "oiv", "s", "sq", "n", "fn", "tn", "ligne", "colonne"]
 RENAMED_COLUMNS = [

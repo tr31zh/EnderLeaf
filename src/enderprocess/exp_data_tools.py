@@ -6,7 +6,7 @@ from tqdm import tqdm
 import numpy as np
 import pandas as pd
 
-from src.consts import ODD_NUMBERS, NEEDED_COLUMNS, RENAMED_COLUMNS
+from src.consts import ODD_NUMBERS, NEEDED_COLUMNS, RENAMED_COLUMNS, MonotonicDirection
 from src.file_utils import read_dataframe, write_dataframe
 from src.draw import plot_rejected_hist
 
@@ -672,71 +672,66 @@ def merge_data(
     )
 
 
-def get_ts_sporulation_errors(df: pd.DataFrame) -> pd.DataFrame:
-    df = df[df.dpi > 3][["leaf_id", "dpi", "sporulation"]].pivot_table(
-        values="sporulation", index="leaf_id", columns="dpi"
+def get_non_monotonic(
+    df: pd.DataFrame, column: str, start_dpi: int, direction: MonotonicDirection
+) -> pd.DataFrame:
+    s = (
+        df[df.dpi >= start_dpi][["leaf_id", "dpi", column]]
+        .sort_values(["leaf_id", "dpi"])
+        .set_index(["leaf_id", "dpi"])
+        .groupby(level=0)[column]
     )
-    return df[(df[4] > df[5]) | (df[5] > df[6]) | (df[6] > df[7])].reset_index()
-
-
-def get_ts_densite_sporulation_errors(df: pd.DataFrame) -> pd.DataFrame:
-    df = df[df.dpi > 3][["leaf_id", "dpi", "densite_sporulation"]].pivot_table(
-        values="densite_sporulation", index="leaf_id", columns="dpi"
+    s = (
+        s.is_monotonic_decreasing
+        if direction == MonotonicDirection.DECREASING
+        else s.is_monotonic_increasing
     )
-    return df[(df[4] < df[5]) | (df[5] < df[6]) | (df[6] < df[7])].reset_index()
+    return pd.DataFrame(data={"leaf_id": list(s[~s].index), column: 1})
 
 
-def get_ts_necrose_errors(df: pd.DataFrame) -> pd.DataFrame:
-    df = df[df.dpi > 3][["leaf_id", "dpi", "necrose"]].pivot_table(
-        values="necrose", index="leaf_id", columns="dpi"
-    )
-    return df[(df[4] > df[5]) | (df[5] > df[6]) | (df[6] > df[7])].reset_index()
-
-
-def get_ts_taille_necrose_errors(df: pd.DataFrame) -> pd.DataFrame:
-    df = df[df.dpi > 3][["leaf_id", "dpi", "taille_necrose"]].pivot_table(
-        values="taille_necrose", index="leaf_id", columns="dpi"
-    )
-    return df[(df[4] < df[5]) | (df[5] < df[6]) | (df[6] < df[7])].reset_index()
-
-
-def get_ts_surface_necrose_errors(df: pd.DataFrame) -> pd.DataFrame:
-    df = df[df.dpi > 3][["leaf_id", "dpi", "surface_necrosee"]].pivot_table(
-        values="surface_necrosee", index="leaf_id", columns="dpi"
-    )
-    return df[(df[4] < df[5]) | (df[5] < df[6]) | (df[6] < df[7])].reset_index()
-
-
-def get_ts_oiv_errors(df: pd.DataFrame) -> pd.DataFrame:
-    df = df[df.dpi > 3][["leaf_id", "dpi", "oiv"]].pivot_table(
-        values="oiv", index="leaf_id", columns="dpi"
-    )
-    return df[(df[4] < df[5]) | (df[5] < df[6]) | (df[6] < df[7])].reset_index()
-
-
-def get_ts_errors(df: pd.DataFrame) -> pd.DataFrame:
+def get_ts_errors(df: pd.DataFrame, start_dpi: int = 3) -> pd.DataFrame:
     df = df[~df.ignore_errors]
     return (
         pd.concat(
             [
-                get_ts_sporulation_errors(df).assign(sporulation=1),
-                get_ts_densite_sporulation_errors(df).assign(densite_sporulation=1),
-                get_ts_necrose_errors(df).assign(necrose=1),
-                get_ts_surface_necrose_errors(df).assign(surface_necrosee=1),
-                get_ts_taille_necrose_errors(df).assign(taille_necrose=1),
-                get_ts_oiv_errors(df).assign(oiv=1),
+                get_non_monotonic(
+                    df=df,
+                    column="sporulation",
+                    start_dpi=start_dpi,
+                    direction=MonotonicDirection.INCREASING,
+                ),
+                get_non_monotonic(
+                    df=df,
+                    column="densite_sporulation",
+                    start_dpi=start_dpi,
+                    direction=MonotonicDirection.DECREASING,
+                ),
+                get_non_monotonic(
+                    df=df,
+                    column="necrose",
+                    start_dpi=start_dpi,
+                    direction=MonotonicDirection.INCREASING,
+                ),
+                get_non_monotonic(
+                    df=df,
+                    column="surface_necrosee",
+                    start_dpi=start_dpi,
+                    direction=MonotonicDirection.DECREASING,
+                ),
+                get_non_monotonic(
+                    df=df,
+                    column="taille_necrose",
+                    start_dpi=start_dpi,
+                    direction=MonotonicDirection.DECREASING,
+                ),
+                get_non_monotonic(
+                    df=df,
+                    column="oiv",
+                    start_dpi=start_dpi,
+                    direction=MonotonicDirection.DECREASING,
+                ),
             ]
-        )[
-            [
-                "leaf_id",
-                "sporulation",
-                "densite_sporulation",
-                "necrose",
-                "surface_necrosee",
-                "taille_necrose",
-                "oiv",
-            ]
-        ]
+        )
         .groupby("leaf_id")
         .sum()
         .reset_index()

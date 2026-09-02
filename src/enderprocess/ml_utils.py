@@ -209,7 +209,7 @@ def calc_pca(
     X = scaler.transform(X)
 
     pca = PCA(n_components=min(n_components, X.shape[1] - 1, X.shape[0]))
-    return data, col_names, pca, pca.fit(X).transform(X)
+    return data, col_names, pca, pca.fit(X).transform(X), np.nan
 
 
 def calc_lda(
@@ -231,8 +231,9 @@ def calc_lda(
     X = scaler.transform(X)
     y = data[target]
 
-    lda = LinearDiscriminantAnalysis()
-    return data, col_names, lda, lda.fit(X, y).transform(X)
+    lda = LinearDiscriminantAnalysis().fit(X, y)
+
+    return data, col_names, lda, lda.transform(X), lda.score(X, y)
 
 
 def calc_qda(
@@ -253,11 +254,11 @@ def calc_qda(
     X = scaler.transform(X)
     y = data[target]
 
-    qda = QuadraticDiscriminantAnalysis(reg_param=0.5)
-    return data, col_names, qda, qda.fit_transform(X, y)
+    qda = QuadraticDiscriminantAnalysis(reg_param=0.5).fit(X, y)
+    return data, col_names, qda, qda.transform(X, y), qda.score(X, y)
 
 
-def get_model_df(
+def get_model_plot_data(
     df: pd.DataFrame,
     model: str,
     df_cols: list,
@@ -274,7 +275,7 @@ def get_model_df(
             func = calc_lda
         case _:
             raise NotImplementedError(f"Unknown model {model}")
-    data, columns, model, pc = func(
+    data, columns, model, pc, score = func(
         data=df,
         target=target,
         col_names=col_names,
@@ -282,10 +283,34 @@ def get_model_df(
         keep_columns=keep_columns,
         n_components=n_components,
     )
-    return pd.DataFrame(
-        data={c: data[c] for c in df_cols}
-        | {f"PC{x+1}": pc[:, x] / abs(pc[:, x]).max() for x in range(n_components)}
-    )
+    result = {
+        "df": pd.DataFrame(
+            data={c: data[c] for c in df_cols}
+            | {
+                f"PC{x+1}": pc[:, x] / abs(pc[:, x]).max()
+                for x in range(min(n_components, pc.shape[1]))
+            }
+        ),
+        "score": score,
+        "model": model,
+        "columns": columns,
+    }
+    try:
+        result |= {
+            "scalings": pd.DataFrame(
+                data={"variable": columns}
+                | {
+                    f"SC{n+1}": model.scalings_[:, n]
+                    * model.explained_variance_ratio_[n]
+                    for n in range(n_components)
+                }
+            ).assign(
+                variable=lambda x: pd.Categorical(x.variable, categories=x.variable)
+            )
+        }
+    except:
+        pass
+    return result
 
 
 def plot_confidence_ellipses(
