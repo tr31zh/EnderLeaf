@@ -19,7 +19,6 @@ from skimage.transform import hough_circle, hough_circle_peaks
 import skimage.feature as feature
 
 from src.consts import (
-    ImageMergeMode,
     PT_DI_SEGMENTED,
     COLOR_SPACES,
     C_CBF_RED,
@@ -27,6 +26,7 @@ from src.consts import (
     C_CBF_BLUE,
     C_BLACK,
 )
+from src.enums import ImageMergeMode
 from src.tools import Rectangle
 
 

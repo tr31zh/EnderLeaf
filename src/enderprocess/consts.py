@@ -1,5 +1,4 @@
 from pathlib import Path
-from enum import Enum
 
 import numpy as np
 
@@ -38,8 +37,6 @@ PT_TMP_CHK_IGNITE = PT_TMP_CHECKPOINT.joinpath("ignite")
 PT_TMP_DATASET = PT_TMP.joinpath("dataset")
 TMP_IGNITE_CHKPT_NAME = "best_ignite_chkpt.pt"
 
-LOG_PRINT_MODE: str | None = "log"
-
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406])
 IMAGENET_STD = np.array([0.229, 0.224, 0.225])
 
@@ -62,30 +59,6 @@ COLOR_SPACES = {
 
 TIME_FORMAT = "%Y%m%d%H%M%S"
 
-
-class ImageMergeMode(Enum):
-    MIN = "min"
-    MAX = "max"
-    AVG = "avg"
-    MEDIAN = "median"
-
-
-class ImageMergeMethod(Enum):
-    RGB = ("rgb", [ImageMergeMode.MIN, ImageMergeMode.MIN, ImageMergeMode.MIN])
-    HSV = ("hsv", [ImageMergeMode.MEDIAN, ImageMergeMode.MEDIAN, ImageMergeMode.MIN])
-    LAB = ("lab", [ImageMergeMode.MIN, ImageMergeMode.MEDIAN, ImageMergeMode.MEDIAN])
-    YUV = ("yuv", [ImageMergeMode.MIN, ImageMergeMode.MEDIAN, ImageMergeMode.MEDIAN])
-    YCrCb = (
-        "ycrcb",
-        [ImageMergeMode.MIN, ImageMergeMode.MEDIAN, ImageMergeMode.MEDIAN],
-    )
-
-
-class MonotonicDirection(Enum):
-    INCREASING = "INCREASING"
-    DECREASING = "DECREASING"
-
-
 ODD_NUMBERS = [1, 3, 5, 7, 9]
 NEEDED_COLUMNS = ["photo", "oiv", "s", "sq", "n", "fn", "tn", "ligne", "colonne"]
 RENAMED_COLUMNS = [
@@ -102,4 +75,13 @@ RENAMED_COLUMNS = [
     "necrose",
     "densite_sporulation",
     "taille_necrose",
+]
+
+ANNOTATION_COLUMNS = [
+    "oiv",
+    "sporulation",
+    "densite_sporulation",
+    "necrose",
+    "taille_necrose",
+    "surface_necrosee",
 ]

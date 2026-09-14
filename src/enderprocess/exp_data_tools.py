@@ -6,7 +6,8 @@ from tqdm import tqdm
 import numpy as np
 import pandas as pd
 
-from src.consts import ODD_NUMBERS, NEEDED_COLUMNS, RENAMED_COLUMNS, MonotonicDirection
+from src.consts import ODD_NUMBERS, NEEDED_COLUMNS, RENAMED_COLUMNS
+from src.enums import MonotonicDirection
 from src.file_utils import read_dataframe, write_dataframe
 from src.draw import plot_rejected_hist
 
@@ -560,16 +561,19 @@ def sample_dataframe(df, sample_column, sample_count, sort_column):
     return smpl
 
 
-def add_leaf_id(df):
+def add_leaf_id(df, col_name: str = "leaf_id"):
     return df.assign(
-        leaf_id=lambda x: "I"
-        + x.inoc.astype(str)
-        + "P"
-        + x.plate.astype(str)
-        + "R"
-        + x.row.astype(str)
-        + "C"
-        + x.col.astype(str)
+        **{
+            col_name: lambda x: x.exp.astype(str).str.replace("exp", "E", case=False)
+            + "I"
+            + x.inoc.astype(str)
+            + "P"
+            + x.plate.astype(str)
+            + "R"
+            + x.row.astype(str)
+            + "C"
+            + x.col.astype(str)
+        }
     ).assign(leaf_id=lambda x: x.leaf_id.str.lower().str.replace("-", ""))
 
 

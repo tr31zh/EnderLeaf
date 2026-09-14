@@ -36,7 +36,7 @@ from src.file_utils import write_dataframe
 from src.tools import lcl_print
 from src.draw import mae_demo_one_image
 from src.image import to_cv, concat_tile_resize
-from src.models import MaskedAutoencoderViT, MaeMSELoss
+from src.mae_models import MaskedAutoencoderViT, MaeMSELoss
 
 
 def score_function(engine):
@@ -149,7 +149,6 @@ def add_logger(
         [train_dataset, val_dataset, demo_dataset], ["train", "val", "demo"]
     ):
         log_csv(ds.data, name, folder_name="datasets")
-        log_list(ds.images, name, folder_name="images")
 
     # Log Augmetations
     for aug, name in zip(
@@ -220,10 +219,7 @@ def get_model(run_id) -> MaskedAutoencoderViT:
 def train_model(
     batch_size: int,
     max_epochs: int,
-    images: list,
     data: pd.DataFrame,
-    image_kind: str,
-    inat_ratio: float = 0,
     learning_rate: float = 1.5e-4,
     img_size=224,
     patch_size=16,
@@ -246,7 +242,7 @@ def train_model(
     upload_model: bool = True,
     model_mode: str = "vae",
     target_exp: str = "MAE_VIT",
-    demo_count:int=10,
+    demo_count: int = 10,
 ):
     arguments = locals()
     device = get_device()
@@ -261,16 +257,11 @@ def train_model(
     val_aug = get_augmentation(
         kinds=["resize", "normalize", "to_tensor"], size=img_size
     )
-    train, val = train_test_split(images, test_size=0.3, random_state=42)
-    train_dataset = MaeDataset(
-        images=train, data=data, transform=train_aug, inat_ratio=inat_ratio
-    )
-    val_dataset = MaeDataset(images=val, data=data, transform=val_aug)
+    train, val = train_test_split(data, test_size=0.3, random_state=42, stratify=data.oiv)
+    train_dataset = MaeDataset(data=train, transform=train_aug)
+    val_dataset = MaeDataset(data=val, transform=val_aug)
     demo_dataset = MaeDataset(
-        images=random.sample(val, min(demo_count, len(val))),
-        data=data,
-        transform=val_aug,
-        inat_ratio=inat_ratio,
+        data=val.sample(n=min(demo_count, len(val))), transform=val_aug
     )
 
     train_loader = DataLoader(
@@ -364,11 +355,8 @@ def train_model(
             "ignite version": ignite.__version__,
             "cuda version": torch.version.cuda,
             "mlflow version": mlflow.__version__,
-            "image_kind": image_kind,
-            "inat_ratio": inat_ratio,
             "demo_count": demo_count,
             "max epochs": max_epochs,
-            "train_data_size": len(images),
             "learning_rate": learning_rate,
             "early_stoper_patience": early_stoper_patience,
             "early_stoper_min_delta": early_stoper_min_delta,

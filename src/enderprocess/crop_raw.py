@@ -6,7 +6,8 @@ from tqdm import tqdm
 import cv2
 import pandas as pd
 
-from src.consts import ImageMergeMethod, TIME_FORMAT, PT_DI_CROPPED
+from src.consts import TIME_FORMAT, PT_DI_CROPPED
+from src.enums import ImageMergeMethod
 from src.file_utils import read_dataframe, write_dataframe, ensure_folder
 from src.image import (
     load_image,

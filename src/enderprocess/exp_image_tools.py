@@ -15,9 +15,9 @@ from src.consts import (
     PT_DI_SEGMENTED,
     PT_DI_CROPPED,
     COLOR_SPACES,
-    ImageMergeMethod,
-    TIME_FORMAT,
+    TIME_FORMAT
 )
+from src.enums import ImageMergeMethod
 from src.image import (
     load_row,
     load_image,

@@ -1,10 +1,11 @@
-import random
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from sklearn.metrics import confusion_matrix
 from sklearn.decomposition import PCA
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import StandardScaler, MinMaxScaler
 from sklearn.discriminant_analysis import (
     LinearDiscriminantAnalysis,
     QuadraticDiscriminantAnalysis,
@@ -22,8 +23,9 @@ from torch.utils.data import Dataset
 import albumentations as A
 from albumentations.pytorch import ToTensorV2
 
-from src.consts import PT_DI_NATURALIST
-from src.image import load_image
+from src.consts import PT_DI_SEGMENTED, PT_DI_CROPPED, ANNOTATION_COLUMNS
+from src.enums import PredictionMode
+from src.image import load_row, load_image
 
 
 def get_device() -> str:
@@ -68,13 +70,9 @@ def get_augmentation(
                             [A.HorizontalFlip(p=0.2), A.VerticalFlip(p=0.2)],
                             p=0.8,
                         ),
-                        A.OneOf(
-                            [
-                                A.RandomBrightnessContrast(
-                                    brightness_limit=0.2, contrast_limit=0.2, p=0.4
-                                )
-                            ],
-                            p=0.6,
+                        A.Rotate(p=0.7),
+                        A.RandomBrightnessContrast(
+                            brightness_limit=0.2, contrast_limit=0.2, p=0.4
                         ),
                     ]
                 )
@@ -82,6 +80,17 @@ def get_augmentation(
                 aug_list.extend([A.Normalize(mean=mean, std=std)])
             case "to_tensor":
                 aug_list.extend([ToTensorV2()])
+            case "un_normalize":
+                aug_list.extend(
+                    [
+                        A.Normalize(
+                            mean=[-m / s for m, s in zip(mean, std)],
+                            std=[1.0 / s for s in std],
+                            always_apply=True,
+                            max_pixel_value=1.0,
+                        )
+                    ]
+                )
             case _:
                 raise NotImplementedError(f"Unknown kind {kind}")
     return A.Compose(aug_list)
@@ -89,29 +98,117 @@ def get_augmentation(
 
 class MaeDataset(Dataset):
     def __init__(
-        self, images: list, data: pd.DataFrame, transform=None, inat_ratio: float = 0
+        self, data: pd.DataFrame, image_type: str = PT_DI_SEGMENTED, transform=None
     ):
         self.transform = transform
-        self.images = images
-        self.data = data[data.file_name.isin([f.stem for f in images])]
-        if inat_ratio > 0:
-            nat_images = random.sample(
-                population=list(PT_DI_NATURALIST.rglob("*.jpg")),
-                k=int(len(self.images) * inat_ratio),
-            )
-            self.images.extend(nat_images)
+        self.data = data
+        self.image_type = image_type
 
     def __len__(self):
-        return len(self.images)
+        return len(self.data)
 
     def __getitem__(self, idx):
-        image = self.open_images(idx)
+        image = self.open_image(idx)
         if self.transform is not None:
             image = self.transform(image=image)["image"]
         return image
 
-    def open_images(self, idx):
-        return load_image(image_path=self.images[idx])
+    def open_image(self, idx):
+        return load_row(row=self.data.iloc[idx], root=self.image_type)
+
+
+class OivDataset(Dataset):
+    def __init__(
+        self,
+        data: pd.DataFrame | list[str | Path],
+        transform_keys: list = ["resize", "normalize", "to_tensor"],
+        image_size=224,
+        predicted_vars: list = ["oiv"],
+        prediction_mode: PredictionMode = PredictionMode.REGRESSION,
+        image_type: str = PT_DI_SEGMENTED,
+    ):
+        # In order to exclude the black portions of the image from the augmentations
+        # we need to separate resize and to tensor from the rest of the augmentations.
+        self.transform_keys = [k for k in transform_keys]
+        if "resize" in transform_keys:
+            transform_keys.pop(transform_keys.index("resize"))
+            self.resize = get_augmentation(kinds=["resize"], size=image_size)
+        else:
+            self.resize = None
+        if "to_tensor" in transform_keys:
+            transform_keys.pop(transform_keys.index("to_tensor"))
+            self.to_tensor = get_augmentation(kinds=["to_tensor"], size=image_size)
+        else:
+            self.to_tensor = None
+        self.transform = get_augmentation(kinds=transform_keys, size=image_size)
+
+        self.data = data.copy()
+        self.image_type = image_type
+        self.predicted_vars = predicted_vars
+        self.prediction_mode = prediction_mode
+        if isinstance(data, pd.DataFrame) and self.predicted_vars:
+            for col in self.predicted_vars:
+                if self.data[col].max() == 1:
+                    pass
+                else:
+                    self.data[col] = (self.data[col] - 1) // 2
+                    self.data[col] = self.data[col].astype(int)
+
+    def __len__(self):
+        return len(self.data)
+
+    def __getitem__(self, idx):
+        image = self.open_image(idx)
+        if self.resize is not None:
+            image = self.resize(image=image)["image"]
+        if self.transform is not None:
+            if self.image_type == PT_DI_SEGMENTED:
+                # Create mask from segmented image
+                mask = np.zeros_like(image)
+                mask[np.all(image == (0, 0, 0), axis=-1)] = (1, 1, 1)
+                mask = 1 - mask
+                mask = mask[:, :, 0]
+
+                original = image.copy()
+
+                # Transform
+                augmented = self.transform(image=image, mask=mask)
+                aug_img = augmented["image"]
+                aug_mask = augmented["mask"]
+
+                # Make sizes compatible (unsqueeze)
+                mask_3d = np.expand_dims(aug_mask, axis=-1)
+
+                # Blend
+                image = (aug_img * mask_3d) + (original * (1 - mask_3d))
+            else:
+                image = self.transform(image=image)["image"]
+        if self.to_tensor is not None:
+            image = self.to_tensor(image=image)["image"]
+        return (
+            {
+                "image": image,
+                "label": (
+                    torch.tensor(
+                        self.data[self.predicted_vars].iloc[idx].values,
+                        dtype=torch.float32,
+                    )
+                    if self.prediction_mode == PredictionMode.REGRESSION
+                    else torch.tensor(
+                        self.data.iloc[idx][self.predicted_vars[0]], dtype=torch.long
+                    )
+                ),
+            }
+            if isinstance(self.data, pd.DataFrame)
+            else image
+        )
+
+    def open_image(self, idx):
+        return (
+            load_row(row=self.data.iloc[idx], root=self.image_type)
+            if isinstance(self.data, pd.DataFrame)
+            else load_image(image_path=self.data[idx])
+        )
 
 
 # DEFAULT_COL_FILTERS = ["morph_", "cl_", "glcm_"]
@@ -499,3 +596,105 @@ def plot_conditions_model(
     # fig.update_yaxes(range=[-1.2, 1.2])
 
     return fig
+
+
+def plot_embedding(X, y, title, idx):
+    X = MinMaxScaler().fit_transform(X)
+
+    return (
+        gg.ggplot(
+            data=pd.DataFrame(
+                {"x": X.T[0], "y": X.T[1], "OIV": y.astype(int).astype(str)}
+            ),
+            mapping=gg.aes("x", "y", color="OIV"),
+        )
+        + gg.geom_point(alpha=0.5)
+        + gg.stat_ellipse()
+        + gg.labs(title=title, tag=f"{chr(idx + 65)})".lower())
+    )
+
+
+def plot_lda(data, target):
+    mpd = get_model_plot_data(df=data, df_cols=[target], model="lda", target=target)
+    df = mpd["df"].assign(**{target: lambda x: x[target].astype(str)})
+    add_ellipsies = "PC2" in df
+    if not add_ellipsies:
+        df["PC2"] = 0
+
+    p = gg.ggplot(data=df, mapping=gg.aes("PC1", "PC2", color=target))
+    if add_ellipsies:
+        p += gg.stat_ellipse(size=3)
+
+    return (
+        p
+        + gg.labs(title=f"{target} accuracy {mpd["score"]:.2f}")
+        + gg.geom_point(size=2, alpha=0.5)
+    )
+
+
+def plot_dataset(
+    df, selected_columns: list = ANNOTATION_COLUMNS, figure_size: tuple = (12, 8)
+):
+    return (
+        gg.ggplot(
+            data=pd.concat(
+                [
+                    df[["dpi", col]]
+                    .value_counts()
+                    .reset_index()
+                    .assign(num_col=lambda x: x[col])
+                    .assign(value=lambda x: x[col].astype(int))
+                    .assign(value=lambda x: x[col].astype(str).str.replace(".0", ""))
+                    .assign(dpi=lambda x: x.dpi.astype(str))
+                    .assign(variable=col)
+                    .assign(
+                        variable=lambda x: pd.Categorical(
+                            x.variable, categories=selected_columns
+                        )
+                    )
+                    .drop([col], axis=1)
+                    for col in selected_columns
+                ]
+            ),
+            mapping=gg.aes(f"reorder(value, num_col)", "count", fill="dpi"),
+        )
+        + gg.theme_gray()
+        + gg.geom_col(color="white")
+        + gg.facet_wrap("variable", scales="free")
+        + gg.labs(x="value")
+        + gg.theme(figure_size=figure_size)
+    )
+
+
+def plot_confusion_matrix(
+    y,
+    y_pred,
+    labels: list = ["1", "3", "5", "7", "9"],
+    x_axis_label: str = "True label",
+    y_axis_label: str = "Predicted label",
+):
+    return (
+        gg.ggplot(
+            data=pd.DataFrame(
+                confusion_matrix(y_true=y, y_pred=y_pred),
+                columns=labels,
+                index=labels,
+            )
+            .melt(ignore_index=False)
+            .reset_index()
+            .set_axis(labels=[x_axis_label, y_axis_label, "cardinal"], axis=1)
+            .sort_values(x_axis_label, ascending=False)
+            .assign(
+                **{
+                    x_axis_label: lambda x: pd.Categorical(
+                        x[x_axis_label], categories=x[x_axis_label].unique()
+                    )
+                }
+            ),
+            mapping=gg.aes(x=y_axis_label, y=x_axis_label, fill="cardinal"),
+        )
+        + gg.geom_tile()
+        + gg.geom_label(mapping=gg.aes(label="cardinal"), fill="white", size=12)
+        + gg.labs(fill="")
+        + gg.theme_tufte()
+    )

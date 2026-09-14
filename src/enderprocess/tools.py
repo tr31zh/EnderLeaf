@@ -7,18 +7,19 @@ from datetime import datetime as dt
 from rich.pretty import pprint
 import cv2
 
-from src.consts import LOG_PRINT_MODE, TIME_FORMAT
+from src.consts import TIME_FORMAT
+from src.enums import LogPrintMode
 
 
-def lcl_print(out_str: str):
-    match LOG_PRINT_MODE:
-        case None:
+def lcl_print(out_str: str, log_print_mode:LogPrintMode= LogPrintMode.LOG):
+    match log_print_mode:
+        case LogPrintMode.SKIP:
             pass
-        case "print":
+        case LogPrintMode.PRINT:
             print(out_str)
-        case "pprint":
+        case LogPrintMode.PPRINT:
             pprint(out_str)
-        case "log":
+        case LogPrintMode.LOG:
             logging.info(out_str)
 
 

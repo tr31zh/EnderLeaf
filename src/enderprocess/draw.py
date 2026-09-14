@@ -1,3 +1,4 @@
+import random
 import cv2
 
 import numpy as np
@@ -18,6 +19,21 @@ from src.consts import (
     IMAGENET_STD,
 )
 from src.image import get_channels
+
+
+def _update_axis(
+    axis,
+    image,
+    title=None,
+    fontsize=18,
+    remove_axis=True,
+    title_loc="center",
+):
+    axis.imshow(image, origin="upper")
+    if title is not None:
+        axis.set_title(title, fontsize=fontsize, loc=title_loc)
+    if remove_axis is True:
+        axis.set_axis_off()
 
 
 def plot_images_with_histograms(
@@ -103,11 +119,11 @@ def mae_demo_one_image(img, model):
         show_torch_image(axii[3], im_paste[0], "reconstruction + visible")
     else:
         for i in range(nrows):
-            show_torch_image(axii[0,i], x[i], "original" if i == 0 else None)
-            show_torch_image(axii[1,i], im_masked[i], "masked" if i == 0 else None)
-            show_torch_image(axii[2,i], pred[i], "reconstruction" if i == 0 else None)
+            show_torch_image(axii[0, i], x[i], "original" if i == 0 else None)
+            show_torch_image(axii[1, i], im_masked[i], "masked" if i == 0 else None)
+            show_torch_image(axii[2, i], pred[i], "reconstruction" if i == 0 else None)
             show_torch_image(
-                axii[3,i], im_paste[i], "reconstruction + visible" if i == 0 else None
+                axii[3, i], im_paste[i], "reconstruction + visible" if i == 0 else None
             )
 
     fig.tight_layout()
