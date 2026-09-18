@@ -117,98 +117,7 @@ class MaeDataset(Dataset):
         return load_row(row=self.data.iloc[idx], root=self.image_type)
 
 
-class OivDataset(Dataset):
-    def __init__(
-        self,
-        data: pd.DataFrame | list[str | Path],
-        transform_keys: list = ["resize", "normalize", "to_tensor"],
-        image_size=224,
-        predicted_vars: list = ["oiv"],
-        prediction_mode: PredictionMode = PredictionMode.REGRESSION,
-        image_type: str = PT_DI_SEGMENTED,
-    ):
-        # In order to exclude the black portions of the image from the augmentations
-        # we need to separate resize and to tensor from the rest of the augmentations.
-        self.transform_keys = [k for k in transform_keys]
-        if "resize" in transform_keys:
-            transform_keys.pop(transform_keys.index("resize"))
-            self.resize = get_augmentation(kinds=["resize"], size=image_size)
-        else:
-            self.resize = None
-        if "to_tensor" in transform_keys:
-            transform_keys.pop(transform_keys.index("to_tensor"))
-            self.to_tensor = get_augmentation(kinds=["to_tensor"], size=image_size)
-        else:
-            self.to_tensor = None
-        self.transform = get_augmentation(kinds=transform_keys, size=image_size)
 
-        self.data = data.copy()
-        self.image_type = image_type
-        self.predicted_vars = predicted_vars
-        self.prediction_mode = prediction_mode
-        if isinstance(data, pd.DataFrame) and self.predicted_vars:
-            for col in self.predicted_vars:
-                if self.data[col].max() == 1:
-                    pass
-                else:
-                    self.data[col] = (self.data[col] - 1) // 2
-                    self.data[col] = self.data[col].astype(int)
-
-    def __len__(self):
-        return len(self.data)
-
-    def __getitem__(self, idx):
-        image = self.open_image(idx)
-        if self.resize is not None:
-            image = self.resize(image=image)["image"]
-        if self.transform is not None:
-            if self.image_type == PT_DI_SEGMENTED:
-                # Create mask from segmented image
-                mask = np.zeros_like(image)
-                mask[np.all(image == (0, 0, 0), axis=-1)] = (1, 1, 1)
-                mask = 1 - mask
-                mask = mask[:, :, 0]
-
-                original = image.copy()
-
-                # Transform
-                augmented = self.transform(image=image, mask=mask)
-                aug_img = augmented["image"]
-                aug_mask = augmented["mask"]
-
-                # Make sizes compatible (unsqueeze)
-                mask_3d = np.expand_dims(aug_mask, axis=-1)
-
-                # Blend
-                image = (aug_img * mask_3d) + (original * (1 - mask_3d))
-            else:
-                image = self.transform(image=image)["image"]
-        if self.to_tensor is not None:
-            image = self.to_tensor(image=image)["image"]
-        return (
-            {
-                "image": image,
-                "label": (
-                    torch.tensor(
-                        self.data[self.predicted_vars].iloc[idx].values,
-                        dtype=torch.float32,
-                    )
-                    if self.prediction_mode == PredictionMode.REGRESSION
-                    else torch.tensor(
-                        self.data.iloc[idx][self.predicted_vars[0]], dtype=torch.long
-                    )
-                ),
-            }
-            if isinstance(self.data, pd.DataFrame)
-            else image
-        )
-
-    def open_image(self, idx):
-        return (
-            load_row(row=self.data.iloc[idx], root=self.image_type)
-            if isinstance(self.data, pd.DataFrame)
-            else load_image(image_path=self.data[idx])
-        )
 
 
 # DEFAULT_COL_FILTERS = ["morph_", "cl_", "glcm_"]
@@ -672,6 +581,7 @@ def plot_confusion_matrix(
     labels: list = ["1", "3", "5", "7", "9"],
     x_axis_label: str = "True label",
     y_axis_label: str = "Predicted label",
+    title: str = "",
 ):
     return (
         gg.ggplot(
@@ -693,8 +603,43 @@ def plot_confusion_matrix(
             ),
             mapping=gg.aes(x=y_axis_label, y=x_axis_label, fill="cardinal"),
         )
-        + gg.geom_tile()
+        + gg.geom_tile(color="white")
         + gg.geom_label(mapping=gg.aes(label="cardinal"), fill="white", size=12)
-        + gg.labs(fill="")
+        + gg.labs(fill="", title=title)
         + gg.theme_tufte()
     )
+
+
+def plot_regression_as_cm(
+    df: pd.DataFrame,
+    title: str = "",
+    add_tiles: bool = True,
+    add_violins: bool = True,
+    flip_x: bool = True,
+    flip_coords: bool = True,
+):
+    p = gg.ggplot(
+        df.sort_values("oiv", ascending=flip_x is False)
+        .assign(oiv=lambda x: pd.Categorical(x.oiv, categories=x.oiv.unique()))
+        .assign(opt=lambda x: x.oiv_pred.round()),
+        mapping=gg.aes(x="oiv", y="oiv_pred", fill="oiv"),
+    )
+    if add_tiles is True:
+        p += gg.geom_tile(fill="white", color="black", mapping=gg.aes(x="oiv", y="opt"))
+    if add_violins is True:
+        p = p + gg.geom_violin(alpha=0.4)
+
+    p = (
+        p
+        + gg.geom_jitter(height=0, random_state=42, alpha=0.3)
+        + gg.scale_x_discrete(labels=lambda x: [int(val) * 2 + 1 for val in x])
+        + gg.scale_y_continuous(labels=lambda x: [int(val * 2 + 1) for val in x])
+        + gg.scale_fill_discrete(
+            labels=lambda breaks: [int(val) * 2 + 1 for val in breaks]
+        )
+        + gg.labs(x="True label", y="Predicted label", title=title)
+    )
+    if flip_coords is True:
+        p += gg.coord_flip()
+
+    return p + gg.theme_tufte()

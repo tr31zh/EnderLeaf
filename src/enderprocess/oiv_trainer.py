@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 import pandas as pd
 
 from sklearn.model_selection import train_test_split
@@ -11,13 +13,14 @@ import albumentations as A
 import ignite
 from ignite.engine import Engine, Events
 from ignite.metrics import (
+    Metric,
     Loss,
     RunningAverage,
     RootMeanSquaredError,
     MeanSquaredError,
     Accuracy,
 )
-from ignite.metrics.regression import KendallRankCorrelation
+from ignite.metrics.metric import reinit__is_reduced, sync_all_reduce
 from ignite.handlers import ModelCheckpoint, EarlyStopping
 from ignite.contrib.handlers import global_step_from_engine
 from ignite.handlers.tqdm_logger import ProgressBar
@@ -32,53 +35,75 @@ from mlflow.models import infer_signature
 from mlflow.pytorch import log_model
 from mlflow.entities import RunStatus
 
-from src.enums import PredictionMode, ModelBackbone, LogPrintMode
+from src.enums import PredictionMode, ModelBackbone, LogPrintMode, encoder_to_size
 from src.consts import PT_TMP_CHK_IGNITE, TMP_IGNITE_CHKPT_NAME, PT_ROOT
-from src.ml_utils import get_device, OivDataset
+from src.ml_utils import get_device
 from src.file_utils import write_dataframe
 from src.tools import lcl_print
-from src.oiv_models import OivModel
+from src.oiv_models import OivModel, OivDataset
 
 LOG_PRINT_MODE = LogPrintMode.PRINT
 
 
+class IndividualRmse(Metric):
+
+    _state_dict_all_req_keys = ("_sum_of_squared_errors", "_num_examples")
+
+    @reinit__is_reduced
+    def update(self, output: Sequence[torch.Tensor]) -> None:
+        y_pred, y = output[0].detach(), output[1].detach()
+        squared_errors = torch.pow(y_pred - y.view_as(y_pred), 2)
+        batch_sum = torch.sum(squared_errors, dim=0).to(self._device)
+        if self._sum_of_squared_errors is None:
+            self._sum_of_squared_errors = torch.zeros_like(batch_sum)
+        self._sum_of_squared_errors += torch.sum(squared_errors, dim=0).to(self._device)
+        self._num_examples += y.shape[0]
+
+    @sync_all_reduce("_sum_of_squared_errors", "_num_examples")
+    def compute(self):
+        # Calculate RMSE for each dimension separately
+        return torch.sqrt(self._sum_of_squared_errors / self._num_examples)
+
+    @reinit__is_reduced
+    def reset(self) -> None:
+        self._sum_of_squared_errors = None
+        self._num_examples = 0
+
+
 def raw_score_function(engine):
-    return engine.state.metrics["mon_loss"]
+    return engine.state.metrics[engine.mon_loss]
 
 
 def invert_score_function(engine):
-    return -engine.state.metrics["mon_loss"]
+    return -engine.state.metrics[engine.mon_loss]
 
 
 def prepare_trainer(
-    model: OivModel, optimizer, val_loader, log_interval: int, log_progress: bool
+    model: OivModel,
+    optimizer,
+    val_loader,
+    log_interval: int,
+    log_progress: bool,
+    device: str,
 ):
     lcl_print("Adding loops...")
 
-    device = get_device()
     match model.prediction_mode:
         case PredictionMode.REGRESSION:
             criterion = torch.nn.MSELoss()
             val_metrics = {
                 "loss": Loss(criterion),
-                "mon_loss": RootMeanSquaredError(),
-                "rmse": RootMeanSquaredError(),
-                "kendall_rc": KendallRankCorrelation(),
-            }
-        case PredictionMode.ORDINAL_REGRESSION:
-            criterion = corn_loss
-            val_metrics = {
-                "mon_loss": RootMeanSquaredError(),
                 "rmse": RootMeanSquaredError(),
                 "mse": MeanSquaredError(),
             }
+            if len(model.predicted_vars) > 1:
+                val_metrics["individual_rmse"] = IndividualRmse()
+        case PredictionMode.ORDINAL_REGRESSION:
+            criterion = corn_loss
+            val_metrics = {"rmse": RootMeanSquaredError(), "mse": MeanSquaredError()}
         case PredictionMode.CLASSIFICATION:
             criterion = torch.nn.CrossEntropyLoss()
-            val_metrics = {
-                "loss": Loss(criterion),
-                "mon_loss": Accuracy(),
-                "accuracy": Accuracy(),
-            }
+            val_metrics = {"loss": Loss(criterion), "accuracy": Accuracy()}
         case _:
             raise NotImplementedError(
                 f"Unknwon mrediction mode {model.prediction_mode}"
@@ -115,8 +140,6 @@ def prepare_trainer(
         with torch.no_grad():
             x, y = batch["image"].to(device), batch["label"].to(device)
             y_pred = model(x)
-            # print(y.to("cpu").detach().squeeze().numpy()[:5], flush=True)
-            # print(y_pred.to("cpu").detach().squeeze().numpy()[:5], flush=True)
             match model.prediction_mode:
                 case PredictionMode.REGRESSION:
                     pass
@@ -132,6 +155,12 @@ def prepare_trainer(
         return y_pred, y
 
     val_evaluator = Engine(validation_step)
+    val_evaluator.mon_loss = (
+        "rmse"
+        if model.prediction_mode
+        in [PredictionMode.REGRESSION, PredictionMode.ORDINAL_REGRESSION]
+        else "accuracy"
+    )
 
     # Attach metrics to the evaluator
     for name, metric in val_metrics.items():
@@ -148,23 +177,41 @@ def prepare_trainer(
                 log_print_mode=LOG_PRINT_MODE,
             )
 
-    def format_results(prefix, epoch, metrics):
-        result = f"{prefix} results [Epoch:{epoch}] Metrics: "
-        # print(metrics, flush=True)
-        result += ", ".join(f"{k}:{metrics[k]:.3f}" for k in val_metrics.keys())
-        return result
-
     @trainer.on(Events.EPOCH_COMPLETED)
     def log_validation_results(trainer):
         val_evaluator.run(val_loader)
-        lcl_print(
-            format_results(
-                prefix="Validation",
-                epoch=trainer.state.epoch,
-                metrics=val_evaluator.state.metrics,
-            ),
-            log_print_mode=LOG_PRINT_MODE,
+        val_string = (
+            "Global validation"
+            if model.prediction_mode == PredictionMode.REGRESSION
+            and len(model.predicted_vars) > 1
+            else "Validation"
         )
+        val_string += f" results [Epoch:{trainer.state.epoch}] Metrics: "
+        val_string += ", ".join(
+            f"{k}:{val_evaluator.state.metrics[k]:.3f}"
+            for k in val_metrics.keys()
+            if k != "individual_rmse"
+        )
+        lcl_print(val_string, log_print_mode=LOG_PRINT_MODE)
+
+        if (
+            model.prediction_mode == PredictionMode.REGRESSION
+            and len(model.predicted_vars) > 1
+        ):
+            ind_rmse = val_evaluator.state.metrics["individual_rmse"]
+            val_string = (
+                f"Global validation results [Epoch:{trainer.state.epoch}] Variables: "
+            )
+            val_string += ", ".join(
+                f"{var}:{ind_rmse[i]:.3f}" for i, var in enumerate(model.predicted_vars)
+            )
+            lcl_print(val_string, log_print_mode=LOG_PRINT_MODE)
+            for i, var in enumerate(model.predicted_vars):
+                mlflow.log_metric(
+                    key=f"validation individual_rmse_{var}",
+                    value=ind_rmse[i],
+                    step=trainer.state.epoch,
+                )
 
     if log_progress is True:
         ProgressBar().attach(trainer, ["loss"])
@@ -184,6 +231,7 @@ def log_list(lst, name, folder_name):
 
 
 def add_logger(
+    model,
     trainer,
     logged_params,
     optimizer,
@@ -239,7 +287,14 @@ def add_logger(
         evaluator,
         event_name=Events.EPOCH_COMPLETED,
         tag="validation",
-        metric_names="all",
+        metric_names=(
+            ["loss", "rmse", "mse"]
+            if (
+                model.prediction_mode == PredictionMode.REGRESSION
+                and len(model.predicted_vars) > 1
+            )
+            else "all"
+        ),
         global_step_transform=global_step_from_engine(trainer),
     )
 
@@ -264,7 +319,7 @@ def add_logger(
 
 
 def upload_model_to_logger(
-    model, mlf_logger, val, val_dataset, log_progress: bool = True
+    model: OivModel, val: pd.DataFrame, val_dataset, batch_size: int, device: str
 ):
     lcl_print("Uploading model...", log_print_mode=LOG_PRINT_MODE)
 
@@ -275,14 +330,8 @@ def upload_model_to_logger(
 
     # Store validation dataset predictions
     lcl_print(f"  - Predicting validation dataset", log_print_mode=LOG_PRINT_MODE)
-    y_pred = []
-    model.eval()
-    for batch in DataLoader(dataset=val_dataset, batch_size=128):
-        y_pred.extend(
-            model.predict(batch["image"].to(get_device())).to("cpu").detach().numpy()
-        )
     log_csv(
-        val.assign(oiv_pred=y_pred).assign(oiv=lambda x: (x.oiv - 1) // 2),
+        model.predict_data(data=val, device=device, batch_size=batch_size),
         "val_res",
         folder_name="datasets",
     )
@@ -293,7 +342,7 @@ def upload_model_to_logger(
     test_batch = test_batch.unsqueeze(0)
     signature = infer_signature(
         model_input=test_batch.numpy(),
-        model_output=model(test_batch.to(get_device()))[0].detach().cpu().numpy(),
+        model_output=model(test_batch.to(device))[0].detach().cpu().numpy(),
     )
     log_model(model, "model", signature=signature)
 
@@ -308,7 +357,6 @@ def train_model(
     data: pd.DataFrame,
     backbone: ModelBackbone = ModelBackbone.SWIN_T_224,
     predicted_vars=["oiv"],
-    image_size: int = 224,
     log_interval: int = 20,
     learning_rate: float = 1.5e-4,
     model_run_id: str | None = None,
@@ -322,9 +370,11 @@ def train_model(
     target_exp: str = "OIV",
     stratify_column: str = "strat_col",
     sample_count: int | None = None,
+    device: str | None = None,
 ):
     arguments = locals()
-    device = get_device()
+    device = get_device() if device is None else device
+    image_size = encoder_to_size(backbone)
     lcl_print("Train arguments:", log_print_mode=LOG_PRINT_MODE)
     for k, v in arguments.items():
         if isinstance(v, pd.DataFrame):
@@ -338,7 +388,7 @@ def train_model(
         data = data.sample(n=sample_count)
     train, val = train_test_split(
         data,
-        test_size=0.15,
+        test_size=0.1,
         random_state=42,
         stratify=data.strat_col if stratify_column in data else data.oiv,
     )
@@ -378,7 +428,6 @@ def train_model(
             backbone=backbone,
             predicted_vars=predicted_vars,
             prediction_mode=prediction_mode,
-            image_size=image_size,
         ).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
 
@@ -388,6 +437,7 @@ def train_model(
         val_loader=val_loader,
         log_interval=log_interval,
         log_progress=log_progress,
+        device=device,
     )
 
     lcl_print("Configuring checkpoint saving...", log_print_mode=LOG_PRINT_MODE)
@@ -397,7 +447,11 @@ def train_model(
         PT_TMP_CHK_IGNITE,
         n_saved=1,
         filename_pattern=TMP_IGNITE_CHKPT_NAME,
-        score_function=invert_score_function,
+        score_function=(
+            raw_score_function
+            if prediction_mode == PredictionMode.CLASSIFICATION
+            else invert_score_function
+        ),
         global_step_transform=global_step_from_engine(
             trainer
         ),  # helps fetch the trainer's state
@@ -411,7 +465,11 @@ def train_model(
     lcl_print("Configuring early stopper...", log_print_mode=LOG_PRINT_MODE)
     early_stopper = EarlyStopping(
         patience=early_stoper_patience,
-        score_function=raw_score_function,
+        score_function=(
+            invert_score_function
+            if prediction_mode == PredictionMode.CLASSIFICATION
+            else raw_score_function
+        ),
         threshold=early_stoper_threshold,
         trainer=trainer,
         mode="min",
@@ -432,6 +490,7 @@ def train_model(
     # try:
     # Add logger
     mlf_logger = add_logger(
+        model=model,
         trainer=trainer,
         logged_params={
             "batch_size": batch_size,
@@ -475,10 +534,10 @@ def train_model(
     if upload_model is True:
         upload_model_to_logger(
             model=model,
-            mlf_logger=mlf_logger,
             val=val,
             val_dataset=val_dataset,
-            log_progress=log_progress,
+            batch_size=batch_size,
+            device=device,
         )
     # except Exception as e:
     #     run_id = None

@@ -22,14 +22,14 @@ def get_exp_names() -> list[str]:
 
 
 def get_runs(
-    experiment_names: list = ["OIV_REGRESSION"],
+    experiment_names: list = [PredictionMode.REGRESSION],
     order_by: str = "metrics.validation mon_loss",
     ascending: bool = True,
 ) -> pd.DataFrame:
     """Get runs related to the target experiments
 
     Args:
-        experiment_names (list, optional): Experiment names. Defaults to ["OIV_REGRESSION"].
+        experiment_names (list, optional): Experiment names. Defaults to [PredictionMode.REGRESSION].
         order_by (str, optional): Order by.... Defaults to "metrics.validation mon_loss".
         filter_string (str, optional): Filter string. Defaults to "".
 
@@ -38,7 +38,14 @@ def get_runs(
     """
     return mlflow.search_runs(
         search_all_experiments=True,
-        experiment_names=experiment_names,
+        experiment_names=[
+            (
+                PredictionMode.to_exp_name(pm=en, suffix="OIV")
+                if isinstance(PredictionMode.ORDINAL_REGRESSION, PredictionMode)
+                else en
+            )
+            for en in experiment_names
+        ],
         order_by=[f"`{order_by}` {'ASC' if ascending else 'DESC'}"],
     )
 
@@ -94,5 +101,6 @@ def get_dataset(run_id: str, name: str) -> pd.DataFrame:
         )
     )
 
-def get_val_results(run_id:str)->pd.DataFrame:
+
+def get_val_results(run_id: str) -> pd.DataFrame:
     return get_dataset(run_id, "val_res")
