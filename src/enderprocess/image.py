@@ -49,26 +49,23 @@ def load_row(
     font_scale: float = 1,
     colour: tuple = (255, 255, 255),
 ):
-    try:
-        exp = row.exp if "exp" in row else row.experiment
-        image = load_image(
-            root.joinpath(exp, f"I{row.inoc}")
-            .joinpath(row.file_name)
-            .with_suffix(".png")
+    exp = row.exp if "exp" in row else row.experiment
+    image = load_image(
+        root.joinpath(exp, f"I{row.inoc}")
+        .joinpath(row.file_name)
+        .with_suffix(".png")
+    )
+    if annotation is not None:
+        cv2.putText(
+            image,
+            ", ".join(f"{k}:{row[k]:.4f}" for k in annotation),
+            (0, 60),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            font_scale,
+            colour,
+            3,
+            cv2.LINE_AA,
         )
-        if annotation is not None:
-            cv2.putText(
-                image,
-                ", ".join(f"{k}:{row[k]:.4f}" for k in annotation),
-                (0, 60),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                font_scale,
-                colour,
-                3,
-                cv2.LINE_AA,
-            )
-    except:
-        image = np.zeros((200, 200, 3))
     return image
 
 
@@ -107,6 +104,9 @@ def crop_image(image, crop_data: Rectangle = Rectangle()):
         ),
     ]
 
+def replace_color(image, old_color:tuple, new_color:tuple):
+    image[np.all(image == old_color, axis=-1)] = new_color
+    return image
 
 def get_channels(image, color_space, rgb_source: bool = True):
     """Get all channels from a color space

@@ -31,7 +31,7 @@ from mlflow.pytorch import log_model
 from mlflow.entities import RunStatus
 
 from src.consts import PT_TMP_CHK_IGNITE, TMP_IGNITE_CHKPT_NAME, PT_ROOT
-from src.ml_utils import get_device, get_augmentation, MaeDataset
+from src.ml_utils import get_device, MaeDataset
 from src.file_utils import write_dataframe
 from src.tools import lcl_print
 from src.draw import mae_demo_one_image

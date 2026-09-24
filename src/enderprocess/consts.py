@@ -23,18 +23,11 @@ PT_DI_NATURALIST = PT_DI_IMAGES.joinpath("inaturalist")
 PT_DI_CSVS = PT_DATAIN.joinpath("csv")
 PT_DI_EXCELS = PT_DATAIN.joinpath("excels")
 
-PT_DO_CHECKPOINTS = PT_DATAOUT.joinpath("checkpoints")
-PT_DO_CHKPT_IGNITE = PT_DO_CHECKPOINTS.joinpath("ignite")
-PT_DO_CHKPT_MLFLOW = PT_DO_CHECKPOINTS.joinpath("mlflow")
-PT_DO_CHKPT_MLFLOW_TEST = PT_DO_CHECKPOINTS.joinpath("mlflow_test")
-
 PT_DO_IMAGES = PT_DATAOUT.joinpath("images")
 PT_DO_PLATES = PT_DO_IMAGES.joinpath("plates")
 
-PT_TMP_SEQUENCE = PT_TMP.joinpath("sequence")
 PT_TMP_CHECKPOINT = PT_TMP.joinpath("checkpoints")
 PT_TMP_CHK_IGNITE = PT_TMP_CHECKPOINT.joinpath("ignite")
-PT_TMP_DATASET = PT_TMP.joinpath("dataset")
 TMP_IGNITE_CHKPT_NAME = "best_ignite_chkpt.pt"
 
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406])
@@ -75,13 +68,4 @@ RENAMED_COLUMNS = [
     "necrose",
     "densite_sporulation",
     "taille_necrose",
-]
-
-ANNOTATION_COLUMNS = [
-    "oiv",
-    "sporulation",
-    "densite_sporulation",
-    "necrose",
-    "taille_necrose",
-    "surface_necrosee",
 ]

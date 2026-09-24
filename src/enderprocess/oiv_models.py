@@ -14,9 +14,16 @@ import timm
 from coral_pytorch.dataset import corn_label_from_logits
 
 from src.consts import PT_DI_SEGMENTED
-from src.enums import PredictionMode, ModelBackbone, encoder_to_size
+from src.enums import (
+    PredictionMode,
+    ModelBackbone,
+    AugKind,
+    PredictedVariable,
+    get_dst_mode,
+    VarMode,
+)
 from src.image import load_row, load_image
-from src.ml_utils import get_augmentation
+from src.ml_utils import MaskedAugmentations
 
 torch.set_float32_matmul_precision("high")
 
@@ -32,87 +39,62 @@ def scale_var(data: pd.Series, col: str, expand: bool, as_int: bool) -> pd.Serie
     return result.astype(int) if as_int is True else result
 
 
+def normalize_var(data: pd.Series) -> pd.Series:
+    data = data - data.min()
+    return data / data.max()
+
+
 class OivDataset(Dataset):
     def __init__(
         self,
         data: pd.DataFrame | list[str | Path],
-        transform_keys: list = ["resize", "normalize", "to_tensor"],
+        aug_kinds: list[AugKind] = [
+            AugKind.RESIZE,
+            AugKind.NORMALIZE,
+            AugKind.TO_TENSOR,
+        ],
         image_size=224,
-        predicted_vars: list = ["oiv"],
+        predicted_vars: list = [PredictedVariable.OIV],
         prediction_mode: PredictionMode = PredictionMode.REGRESSION,
         image_type: str = PT_DI_SEGMENTED,
     ):
-        # In order to exclude the black portions of the image from the augmentations
-        # we need to separate resize and to tensor from the rest of the augmentations.
-        self.transform_keys = [k for k in transform_keys]
-        if "resize" in transform_keys:
-            transform_keys.pop(transform_keys.index("resize"))
-            self.resize = get_augmentation(kinds=["resize"], size=image_size)
-        else:
-            self.resize = None
-        if "to_tensor" in transform_keys:
-            transform_keys.pop(transform_keys.index("to_tensor"))
-            self.to_tensor = get_augmentation(kinds=["to_tensor"], size=image_size)
-        else:
-            self.to_tensor = None
-        self.transform = get_augmentation(kinds=transform_keys, size=image_size)
+        self.transform = MaskedAugmentations(
+            kinds=aug_kinds, size=image_size, use_mask=image_type == PT_DI_SEGMENTED
+        )
 
         self.data = data.copy()
         self.image_type = image_type
         self.predicted_vars = predicted_vars
         self.prediction_mode = prediction_mode
-        if isinstance(data, pd.DataFrame) and self.predicted_vars:
-            self.data = self.data.assign(
-                **{
-                    col: scale_var(
-                        data=self.data[col], col=col, expand=False, as_int=True
-                    )
-                    for col in self.predicted_vars
-                }
+        for var in predicted_vars:
+            self.data[var.value] = var.transform(
+                self.data[var.value],
+                src=VarMode.SOURCE,
+                dst=get_dst_mode(
+                    prediction_mode=self.prediction_mode,
+                    predicted_vars=self.predicted_vars,
+                ),
             )
 
     def __len__(self):
         return len(self.data)
 
     def __getitem__(self, idx):
-        image = self.open_image(idx)
-        if self.resize is not None:
-            image = self.resize(image=image)["image"]
-        if self.transform is not None:
-            if self.image_type == PT_DI_SEGMENTED:
-                # Create mask from segmented image
-                mask = np.zeros_like(image)
-                mask[np.all(image == (0, 0, 0), axis=-1)] = (1, 1, 1)
-                mask = 1 - mask
-                mask = mask[:, :, 0]
-
-                original = image.copy()
-
-                # Transform
-                augmented = self.transform(image=image, mask=mask)
-                aug_img = augmented["image"]
-                aug_mask = augmented["mask"]
-
-                # Make sizes compatible (unsqueeze)
-                mask_3d = np.expand_dims(aug_mask, axis=-1)
-
-                # Blend
-                image = (aug_img * mask_3d) + (original * (1 - mask_3d))
-            else:
-                image = self.transform(image=image)["image"]
-        if self.to_tensor is not None:
-            image = self.to_tensor(image=image)["image"]
+        image = self.transform(self.open_image(idx))
         return (
             {
                 "image": image,
                 "label": (
                     torch.tensor(
-                        self.data[self.predicted_vars].iloc[idx].values,
+                        self.data[[p.value for p in self.predicted_vars]]
+                        .iloc[idx]
+                        .values,
                         dtype=torch.float32,
                     )
                     if self.prediction_mode == PredictionMode.REGRESSION
                     else torch.tensor(
-                        self.data.iloc[idx][self.predicted_vars[0]], dtype=torch.long
+                        self.data.iloc[idx][self.predicted_vars[0].value],
+                        dtype=torch.long,
                     )
                 ),
             }
@@ -130,6 +112,9 @@ class OivDataset(Dataset):
     def get_data(self, idx, as_dict: bool = True):
         result = self.data.iloc[idx]
         return result.to_dict() if as_dict is True else result
+
+    def get_predicted_data(self, idx):
+        return self.data[[p.value for p in self.predicted_vars]].iloc[idx]
 
 
 class OivModel(nn.Module):
@@ -208,7 +193,7 @@ class OivModel(nn.Module):
 
         dataset = OivDataset(
             data=data,
-            transform_keys=["resize", "normalize", "to_tensor"],
+            aug_kinds=[AugKind.RESIZE, AugKind.NORMALIZE, AugKind.TO_TENSOR],
             image_size=self.image_size,
         )
         ret = pd.DataFrame()
@@ -239,52 +224,47 @@ class OivModel(nn.Module):
         for batch in DataLoader(
             dataset=OivDataset(
                 data=data,
-                transform_keys=["resize", "normalize", "to_tensor"],
+                aug_kinds=[AugKind.RESIZE, AugKind.NORMALIZE, AugKind.TO_TENSOR],
                 image_size=self.image_size,
             ),
             batch_size=batch_size,
         ):
-            predictions.extend(
-                self.predict(batch["image"].to(device)).to("cpu").detach().numpy()
-            )
-        match self.prediction_mode:
-            case PredictionMode.REGRESSION:
-                predictions = np.asarray(predictions)
-                return data.assign(
-                    **{
-                        f"{var}_pred": scale_var(
-                            data=predictions[:, i], col=var, expand=True, as_int=False
-                        )
-                        for i, var in enumerate(self.predicted_vars)
-                    }
-                )
-            case PredictionMode.CLASSIFICATION | PredictionMode.ORDINAL_REGRESSION:
-                return data.assign(
-                    **{
-                        f"{self.predicted_vars}_pred": scale_var(
-                            data=predictions, col=self.predicted_vars, expand=True
-                        )
-                    }
-                )
-            case _:
-                raise NotImplementedError(
-                    f"Unknown prediction mode: {self.prediction_mode}"
-                )
+            predictions.append(self.predict(batch["image"].to(device)))
+        predictions = np.concat(predictions, axis=1)
+        return data.assign(
+            **{var.pred: predictions[i, :] for i, var in enumerate(self.predicted_vars)}
+        )
 
     def predict(self, x, *args, **kwargs):
-        x = self(x)
+        result = self(x)
         match self.prediction_mode:
             case PredictionMode.REGRESSION:
-                return x
+                pass
             case PredictionMode.CLASSIFICATION:
-                return torch.argmax(x, dim=1)
+                result = torch.argmax(result, dim=1).unsqueeze(1)
             case PredictionMode.ORDINAL_REGRESSION:
-                return corn_label_from_logits(x)
+                result = corn_label_from_logits(result).unsqueeze(1)
             case _:
                 raise NotImplementedError(
                     f"Unknown prediction mode: {self.prediction_mode}"
                 )
+        return np.asarray(
+            [
+                var.transform(
+                    result[:, i].to("cpu").detach().numpy(),
+                    src=self.var_mode,
+                    dst=VarMode.SOURCE,
+                )
+                for i, var in enumerate(self.predicted_vars)
+            ]
+        )
 
     @property
     def image_size(self):
-        return encoder_to_size(self.backbone)
+        return self.backbone.image_size
+
+    @property
+    def var_mode(self) -> VarMode:
+        return get_dst_mode(
+            prediction_mode=self.prediction_mode, predicted_vars=self.predicted_vars
+        )

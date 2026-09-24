@@ -1,3 +1,4 @@
+import gc
 from collections.abc import Sequence
 
 import pandas as pd
@@ -35,7 +36,15 @@ from mlflow.models import infer_signature
 from mlflow.pytorch import log_model
 from mlflow.entities import RunStatus
 
-from src.enums import PredictionMode, ModelBackbone, LogPrintMode, encoder_to_size
+from src.enums import (
+    PredictionMode,
+    ModelBackbone,
+    LogPrintMode,
+    AugKind,
+    PredictedVariable,
+    VarMode,
+    get_dst_mode,
+)
 from src.consts import PT_TMP_CHK_IGNITE, TMP_IGNITE_CHKPT_NAME, PT_ROOT
 from src.ml_utils import get_device
 from src.file_utils import write_dataframe
@@ -100,7 +109,11 @@ def prepare_trainer(
                 val_metrics["individual_rmse"] = IndividualRmse()
         case PredictionMode.ORDINAL_REGRESSION:
             criterion = corn_loss
-            val_metrics = {"rmse": RootMeanSquaredError(), "mse": MeanSquaredError()}
+            val_metrics = {
+                # "loss": Loss(criterion),
+                "rmse": RootMeanSquaredError(),
+                "mse": MeanSquaredError(),
+            }
         case PredictionMode.CLASSIFICATION:
             criterion = torch.nn.CrossEntropyLoss()
             val_metrics = {"loss": Loss(criterion), "accuracy": Accuracy()}
@@ -116,7 +129,7 @@ def prepare_trainer(
         y_pred = model(x)
         match model.prediction_mode:
             case PredictionMode.REGRESSION:
-                loss = criterion(y_pred, y)
+                loss = torch.sqrt(criterion(y_pred, y))
             case PredictionMode.ORDINAL_REGRESSION:
                 loss = criterion(y_pred, y, model.num_classes)
                 # print(loss.item())
@@ -161,6 +174,7 @@ def prepare_trainer(
         in [PredictionMode.REGRESSION, PredictionMode.ORDINAL_REGRESSION]
         else "accuracy"
     )
+    # RunningAverage(output_transform=lambda x: x).attach(val_evaluator, "loss")
 
     # Attach metrics to the evaluator
     for name, metric in val_metrics.items():
@@ -208,13 +222,12 @@ def prepare_trainer(
             lcl_print(val_string, log_print_mode=LOG_PRINT_MODE)
             for i, var in enumerate(model.predicted_vars):
                 mlflow.log_metric(
-                    key=f"validation individual_rmse_{var}",
-                    value=ind_rmse[i],
-                    step=trainer.state.epoch,
+                    key=f"rmse_{var}", value=ind_rmse[i], step=trainer.state.epoch
                 )
 
     if log_progress is True:
         ProgressBar().attach(trainer, ["loss"])
+        ProgressBar().attach(val_evaluator)  # , [val_evaluator.mon_loss])
 
     return trainer, val_evaluator
 
@@ -245,7 +258,7 @@ def add_logger(
 ):
     lcl_print("Creating logger...", log_print_mode=LOG_PRINT_MODE)
     # Set experiment
-    mlflow.set_experiment(PredictionMode.to_exp_name(prediction_mode, target_exp))
+    mlflow.set_experiment(prediction_mode.to_exp_name(target_exp))
 
     # Define a Tensorboard logger
     mlf_logger = mlflow_logger.MLflowLogger()
@@ -261,15 +274,10 @@ def add_logger(
         return [t for t in aug_compose]
 
     for dataset, name in zip([train_dataset, val_dataset], ["train", "val"]):
-        mlf_logger.log_params({f"{name}_transform_keys": dataset.transform_keys})
-        aug_list = []
-        if dataset.resize is not None:
-            aug_list.extend(extract_augs(dataset.resize))
-        if dataset.transform is not None:
-            aug_list.extend(extract_augs(dataset.transform))
-        if dataset.to_tensor is not None:
-            aug_list.extend(extract_augs(dataset.to_tensor))
-        A.save(A.Compose(aug_list), PT_TMP_CHK_IGNITE.joinpath(name + ".json"))
+        mlf_logger.log_params(
+            {f"{name}_aug_kinds": [k.value for k in dataset.transform.kinds]}
+        )
+        dataset.transform.save(PT_TMP_CHK_IGNITE.joinpath(name + ".json"))
         mlflow.log_artifact(PT_TMP_CHK_IGNITE.joinpath(name + ".json"), "augmentations")
 
     # Attach the logger to the trainer to log training loss at each iteration
@@ -374,7 +382,6 @@ def train_model(
 ):
     arguments = locals()
     device = get_device() if device is None else device
-    image_size = encoder_to_size(backbone)
     lcl_print("Train arguments:", log_print_mode=LOG_PRINT_MODE)
     for k, v in arguments.items():
         if isinstance(v, pd.DataFrame):
@@ -394,15 +401,21 @@ def train_model(
     )
     train_dataset = OivDataset(
         data=train,
-        transform_keys=["resize", "train", "normalize", "to_tensor"],
-        image_size=image_size,
+        aug_kinds=[
+            AugKind.RESIZE,
+            AugKind.GEOMETRIC,
+            AugKind.COLOR,
+            AugKind.NORMALIZE,
+            AugKind.TO_TENSOR,
+        ],
+        image_size=backbone.image_size,
         prediction_mode=prediction_mode,
         predicted_vars=predicted_vars,
     )
     val_dataset = OivDataset(
         data=val,
-        transform_keys=["resize", "normalize", "to_tensor"],
-        image_size=image_size,
+        aug_kinds=[AugKind.RESIZE, AugKind.NORMALIZE, AugKind.TO_TENSOR],
+        image_size=backbone.image_size,
         prediction_mode=prediction_mode,
         predicted_vars=predicted_vars,
     )
@@ -510,10 +523,14 @@ def train_model(
             "log_progress": log_progress,
             "upload_model": upload_model,
             "prediction_mode": prediction_mode,
-            "image_size": image_size,
+            "image_size": backbone.image_size,
             "backbone": backbone,
             "predicted_vars": predicted_vars,
+            "short_targets": PredictedVariable.abridge(predicted_vars),
             "prediction_mode": prediction_mode,
+            "var_transform": get_dst_mode(
+                prediction_mode=prediction_mode, predicted_vars=predicted_vars
+            ),
             "log_interval": log_interval,
         },
         optimizer=optimizer,
@@ -546,13 +563,19 @@ def train_model(
     #         mlflow.log_params({"failure_message": str(e)})
     #     except:
     #         pass
-    #     lcl_print(f"failure_class: {type(e).__name__}",log_print_mode=LOG_PRINT_MODE)
-    #     lcl_print(f"failure_message: {str(e)}",log_print_mode=LOG_PRINT_MODE)
+    #     lcl_print(f"failure_class: {type(e).__name__}", log_print_mode=LOG_PRINT_MODE)
+    #     lcl_print(f"failure_message: {str(e)}", log_print_mode=LOG_PRINT_MODE)
     #     if mlflow.active_run() is not None:
     #         mlflow.end_run(status=RunStatus.to_string(RunStatus.FAILED))
     # else:
     run_id = mlflow.active_run().info.run_id
     mlflow.end_run(status=RunStatus.to_string(RunStatus.FINISHED))
     lcl_print("--> Training ended", log_print_mode=LOG_PRINT_MODE)
+    # finally:
+    del model
+    del trainer
+    gc.collect()
+    if device == "mps" and torch.backends.mps.is_built() is True:
+        torch.mps.empty_cache()
 
     return run_id

@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 
 import numpy as np
 import pandas as pd
@@ -23,8 +24,8 @@ from torch.utils.data import Dataset
 import albumentations as A
 from albumentations.pytorch import ToTensorV2
 
-from src.consts import PT_DI_SEGMENTED, PT_DI_CROPPED, ANNOTATION_COLUMNS
-from src.enums import PredictionMode
+from src.consts import PT_DI_SEGMENTED, IMAGENET_MEAN, IMAGENET_STD
+from src.enums import AugKind, PredictedVariable
 from src.image import load_row, load_image
 
 
@@ -41,59 +42,118 @@ def get_device() -> str:
     )
 
 
-def get_augmentation(
-    kinds: list,
-    size: int,
-    mean: tuple = (0.485, 0.456, 0.406),
-    std: tuple = (0.229, 0.224, 0.225),
-) -> A.Compose:
-    """Get augmentations
+class MaskedAugmentations:
+    def __init__(
+        self,
+        kinds: list[AugKind],
+        size: int,
+        mean: tuple = IMAGENET_MEAN,
+        std: tuple = IMAGENET_STD,
+        use_mask: bool = True,
+    ):
+        self._kinds = kinds
+        self._use_mask = use_mask
+        self._resize_aug = (
+            A.Resize(height=size, width=size) if AugKind.RESIZE in self._kinds else None
+        )
+        aug_list = []
+        for kind in self._kinds:
+            match kind:
+                case AugKind.RESIZE:
+                    pass
+                case AugKind.GEOMETRIC:
+                    aug_list.extend(
+                        [
+                            A.OneOf(
+                                [A.HorizontalFlip(p=0.2), A.VerticalFlip(p=0.2)], p=0.8
+                            ),
+                            A.Rotate(p=0.7),
+                        ]
+                    )
+                case AugKind.COLOR:
+                    aug_list.extend(
+                        [
+                            A.RandomBrightnessContrast(
+                                brightness_limit=0.2, contrast_limit=0.1, p=0.4
+                            ),
+                        ]
+                    )
+                case AugKind.NORMALIZE:
+                    aug_list.extend([A.Normalize(mean=mean, std=std)])
+                case AugKind.UN_NORMALIZE:
+                    aug_list.extend(
+                        [
+                            A.Normalize(
+                                mean=[-m / s for m, s in zip(mean, std)],
+                                std=[1.0 / s for s in std],
+                                always_apply=True,
+                                max_pixel_value=1.0,
+                            )
+                        ]
+                    )
+                case AugKind.TO_TENSOR:
+                    pass
+                case _:
+                    raise NotImplementedError(f"Unknown kind {kind}")
+        self._transform_aug = A.Compose(aug_list)
+        self._to_tensor_aug = ToTensorV2() if AugKind.TO_TENSOR in self._kinds else None
 
-    Args:
-        kinds (list): List of selected kinds of augmentations
-        scale (int): Resizer scale factor, to be multiplied by 32
-        mean (tuple, optional): Mean used for normalizer. Defaults to (0.485, 0.456, 0.406).
-        std (tuple, optional): Standard deviation for normalization. Defaults to (0.229, 0.224, 0.225).
+    def __call__(self, image):
+        return self.to_tensor(self.transform(self.resize(image)))
 
-    Returns:
-        A.Compose: Albumentations
-    """
-    aug_list = []
-    for kind in kinds:
-        match kind:
-            case "resize":
-                aug_list.extend([A.Resize(height=size, width=size)])
-            case "train":
-                aug_list.extend(
-                    [
-                        A.OneOf(
-                            [A.HorizontalFlip(p=0.2), A.VerticalFlip(p=0.2)],
-                            p=0.8,
-                        ),
-                        A.Rotate(p=0.7),
-                        A.RandomBrightnessContrast(
-                            brightness_limit=0.2, contrast_limit=0.2, p=0.4
-                        ),
-                    ]
-                )
-            case "normalize":
-                aug_list.extend([A.Normalize(mean=mean, std=std)])
-            case "to_tensor":
-                aug_list.extend([ToTensorV2()])
-            case "un_normalize":
-                aug_list.extend(
-                    [
-                        A.Normalize(
-                            mean=[-m / s for m, s in zip(mean, std)],
-                            std=[1.0 / s for s in std],
-                            always_apply=True,
-                            max_pixel_value=1.0,
-                        )
-                    ]
-                )
-            case _:
-                raise NotImplementedError(f"Unknown kind {kind}")
-    return A.Compose(aug_list)
+    def __repr__(self) -> str:
+        return (
+            repr(self._resize_aug)
+            + "\n"
+            + repr(self._transform_aug)
+            + "\n"
+            + repr(self._to_tensor_aug)
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "kinds": [k.value for k in self.kinds],
+            "use_mask": self._use_mask,
+            "resize_aug": (
+                None if self._resize_aug is None else self._resize_aug.to_dict()
+            ),
+            "transform_aug": self._transform_aug.to_dict(),
+            "to_tensor_aug": (
+                None if self._to_tensor_aug is None else self._to_tensor_aug.to_dict()
+            ),
+        }
+
+    def save(self, dst: Path):
+        with open(dst.with_suffix(".json"), "w") as f:
+            json.dump(self.to_dict(), f)
+
+    def resize(self, image):
+        return (
+            image
+            if self._resize_aug is None
+            else self._resize_aug(image=image)["image"]
+        )
+
+    def transform(self, image):
+        if self._use_mask is True:
+            mask = 1 - np.where(image == (0, 0, 0), (1, 1, 1), (0, 0, 0))
+            augmented = self._transform_aug(image=image, mask=mask)
+            aug_img = augmented["image"]
+            aug_mask = augmented["mask"]
+            return np.where(aug_mask == (1, 1, 1), aug_img, np.zeros_like(aug_img))
+        else:
+            return self._transform_aug(image=image)["image"]
+
+    def to_tensor(self, image):
+        return (
+            image
+            if self._to_tensor_aug is None
+            else self._to_tensor_aug(image=image)["image"]
+        )
+
+    @property
+    def kinds(self) -> list:
+        return self._kinds
 
 
 class MaeDataset(Dataset):
@@ -115,9 +175,6 @@ class MaeDataset(Dataset):
 
     def open_image(self, idx):
         return load_row(row=self.data.iloc[idx], root=self.image_type)
-
-
-
 
 
 # DEFAULT_COL_FILTERS = ["morph_", "cl_", "glcm_"]
@@ -542,8 +599,11 @@ def plot_lda(data, target):
 
 
 def plot_dataset(
-    df, selected_columns: list = ANNOTATION_COLUMNS, figure_size: tuple = (12, 8)
+    df,
+    selected_columns: list = PredictedVariable.annotated(),
+    figure_size: tuple = (12, 8),
 ):
+    selected_columns = [c.value for c in selected_columns]
     return (
         gg.ggplot(
             data=pd.concat(
@@ -617,23 +677,32 @@ def plot_regression_as_cm(
     add_violins: bool = True,
     flip_x: bool = True,
     flip_coords: bool = True,
+    target_var: str = "oiv",
 ):
+    predicted_var = f"{target_var}_pred"
     p = gg.ggplot(
-        df.sort_values("oiv", ascending=flip_x is False)
-        .assign(oiv=lambda x: pd.Categorical(x.oiv, categories=x.oiv.unique()))
-        .assign(opt=lambda x: x.oiv_pred.round()),
-        mapping=gg.aes(x="oiv", y="oiv_pred", fill="oiv"),
+        df.sort_values(target_var, ascending=flip_x is False)
+        .assign(
+            **{
+                target_var: lambda x: pd.Categorical(
+                    x[target_var], categories=x[target_var].unique()
+                )
+            }
+        )
+        .assign(opt=lambda x: x[predicted_var].round()),
+        mapping=gg.aes(x=target_var, y=predicted_var, fill=target_var),
     )
     if add_tiles is True:
-        p += gg.geom_tile(fill="white", color="black", mapping=gg.aes(x="oiv", y="opt"))
+        p += gg.geom_tile(
+            fill="white", color="black", mapping=gg.aes(x=target_var, y="opt")
+        )
     if add_violins is True:
         p = p + gg.geom_violin(alpha=0.4)
 
+    p = p + gg.geom_jitter(height=0, random_state=42, alpha=0.3)
+
     p = (
         p
-        + gg.geom_jitter(height=0, random_state=42, alpha=0.3)
-        + gg.scale_x_discrete(labels=lambda x: [int(val) * 2 + 1 for val in x])
-        + gg.scale_y_continuous(labels=lambda x: [int(val * 2 + 1) for val in x])
         + gg.scale_fill_discrete(
             labels=lambda breaks: [int(val) * 2 + 1 for val in breaks]
         )

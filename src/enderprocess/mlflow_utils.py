@@ -23,14 +23,14 @@ def get_exp_names() -> list[str]:
 
 def get_runs(
     experiment_names: list = [PredictionMode.REGRESSION],
-    order_by: str = "metrics.validation mon_loss",
+    order_by: str = "metrics.validation loss",
     ascending: bool = True,
 ) -> pd.DataFrame:
     """Get runs related to the target experiments
 
     Args:
         experiment_names (list, optional): Experiment names. Defaults to [PredictionMode.REGRESSION].
-        order_by (str, optional): Order by.... Defaults to "metrics.validation mon_loss".
+        order_by (str, optional): Order by.... Defaults to "metrics.validation loss".
         filter_string (str, optional): Filter string. Defaults to "".
 
     Returns:
@@ -40,7 +40,7 @@ def get_runs(
         search_all_experiments=True,
         experiment_names=[
             (
-                PredictionMode.to_exp_name(pm=en, suffix="OIV")
+                en.to_exp_name(suffix="OIV")
                 if isinstance(PredictionMode.ORDINAL_REGRESSION, PredictionMode)
                 else en
             )
