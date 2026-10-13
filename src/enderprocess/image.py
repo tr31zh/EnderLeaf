@@ -26,20 +26,29 @@ from src.consts import (
     C_CBF_BLUE,
     C_BLACK,
 )
-from src.enums import ImageMergeMode
+from src.enums import ImageMergeMode, MorphOp
 from src.tools import Rectangle
 
 
-def load_image(image_path: Path, rgb: bool = True) -> np.ndarray:
-    try:
-        image = cv2.imread(str(image_path))
-        if rgb is True:
-            image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-        return image
-    except Exception as e:
-        print(image_path)
-        print(f"Failed load image: {str(e)}")
-        return None
+def load_image(image_path: Path | str, rgb: bool = True) -> np.ndarray:
+    image = cv2.imread(str(image_path))
+    if rgb is True:
+        image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    return image
+
+
+def to_mask(image: np.ndarray, mask_type: str | bool) -> np.ndarray:
+    match mask_type:
+        case False:
+            return image
+        case True:
+            return image if len(image.shape) == 2 else image[:, :, 0]
+        case "binary":
+            mask = image if len(image.shape) == 2 else image[:, :, 0]
+            mask[mask != 0] = 1
+            return mask
+        case _:
+            raise NotImplementedError(f"Unknown mask type {mask_type}")
 
 
 def load_row(
@@ -51,9 +60,7 @@ def load_row(
 ):
     exp = row.exp if "exp" in row else row.experiment
     image = load_image(
-        root.joinpath(exp, f"I{row.inoc}")
-        .joinpath(row.file_name)
-        .with_suffix(".png")
+        root.joinpath(exp, f"I{row.inoc}").joinpath(row.file_name).with_suffix(".png")
     )
     if annotation is not None:
         cv2.putText(
@@ -93,6 +100,10 @@ def to_cv(image, size: tuple = None):
     return np.array(image)
 
 
+def to_uint8(image: np.ndarray) -> np.ndarray:
+    return cv2.normalize(image, None, 255, 0, cv2.NORM_MINMAX, cv2.CV_8U)
+
+
 def crop_image(image, crop_data: Rectangle = Rectangle()):
     height, width, _ = image.shape
     return image[
@@ -104,9 +115,11 @@ def crop_image(image, crop_data: Rectangle = Rectangle()):
         ),
     ]
 
-def replace_color(image, old_color:tuple, new_color:tuple):
+
+def replace_color(image, old_color: tuple, new_color: tuple):
     image[np.all(image == old_color, axis=-1)] = new_color
     return image
+
 
 def get_channels(image, color_space, rgb_source: bool = True):
     """Get all channels from a color space
@@ -776,4 +789,204 @@ def embed_image_data(
         )
         .dropna(subset=["morph_area"])
         .reset_index(drop=True)
+    )
+
+
+# MARK: Morphologer
+class Morphologer:
+    def __init__(
+        self,
+        op: MorphOp = MorphOp.NONE,
+        kernel_size: int = 3,
+        proc_count: int = 1,
+        kernel: int = cv2.MORPH_RECT,
+    ) -> None:
+        """Creates Morphologer object
+
+        Args:
+            op (MorphOp, optional): Morphology operation. Defaults to MorphOp.NONE.
+            kernel_size (int, optional): Kernel size, odd values only. Defaults to 3.
+            proc_count (int, optional): Number of times to perform the operation. Defaults to 1.
+            kernel (int, optional): Selected kernel. Defaults to cv2.MORPH_RECT.
+        """
+        self.op = op
+        self.kernel_size = kernel_size
+        self.proc_count = proc_count
+        self.kernel = kernel
+
+    def __call__(self, mask) -> np.ndarray:
+        """Perform morphology operation
+
+        Args:
+            mask (np.array): Source mask
+
+        Raises:
+            NotImplementedError: Check morphology operation is supported
+
+        Returns:
+            np.array: Processed mask
+        """
+        return self.process(mask=mask)
+
+    def __repr__(self) -> str:
+        return f"{self.op}|ks{self.kernel_size}|pc{self.proc_count}|k{self.kernel}"
+
+    def to_json(self) -> dict:
+        """Serialize to JSON standard
+
+        Returns:
+            dict: JSON data
+        """
+        return self.__dict__
+
+    @classmethod
+    def from_json(cls, d: dict):
+        """Deserialize from JSON data
+
+        Args:
+            d (dict): JSON data
+
+        Returns:
+            Morphologer: morphologer object
+        """
+        out = cls()
+        for k, v in d.items():
+            setattr(out, k, v)
+        return out
+
+    def process(self, mask: np.array) -> np.array:
+        """Perform morphology operation
+
+        Args:
+            mask (np.array): Source mask
+
+        Raises:
+            NotImplementedError: Check morphology operation is supported
+
+        Returns:
+            np.array: Processed mask
+        """
+        if self.kernel_size > 2:
+            match self.op:
+                case MorphOp.ERODE:
+                    op = cv2.MORPH_ERODE
+                case MorphOp.DILATE:
+                    op = cv2.MORPH_DILATE
+                case MorphOp.OPEN:
+                    op = cv2.MORPH_OPEN
+                case MorphOp.CLOSE:
+                    op = cv2.MORPH_CLOSE
+                case _:
+                    raise NotImplementedError(f"Unknown operator: {self.op}")
+
+            for _ in range(self.proc_count):
+                mask = cv2.morphologyEx(
+                    mask,
+                    op=op,
+                    kernel=cv2.getStructuringElement(
+                        shape=self.kernel, ksize=(self.kernel_size, self.kernel_size)
+                    ),
+                )
+        return mask
+
+
+# MARK: Thresholds
+class Thresholder:
+    def __init__(
+        self, color_space: str = "hsv", channel: str = "h", min: int = 0, max: int = 255
+    ) -> None:
+        """Create thresholder object to threshold images
+
+        Args:
+            color_space (str, optional): Color space. Defaults to "hsv".
+            channel (str, optional): channel. Defaults to "h".
+            min (int, optional): Min allowed value. Defaults to 0.
+            max (int, optional): Max allowed value. Defaults to 255.
+        """
+        self.color_space = color_space
+        self.channel = channel
+        self.min = min
+        self.max = max
+
+    def __repr__(self) -> str:
+        return f"{self.color_space}|{self.channel}|{self.min}|{self.max}"
+
+    def __str__(self) -> str:
+        return f"{self.color_space},{self.channel}: {self.min}->{self.max}"
+
+    def to_json(self) -> dict:
+        """Serialize to JSON standard
+
+        Returns:
+            dict: JSON data
+        """
+        return self.__dict__
+
+    @classmethod
+    def from_json(cls, d: dict):
+        """Deserialize from JSON data
+
+        Args:
+            d (dict): JSON data
+
+        Returns:
+            Thresholder: Thresholder object
+        """
+        out = cls()
+        for k, v in d.items():
+            setattr(out, k, v)
+        return out
+
+    def threshold(self, image: np.ndarray) -> np.ndarray:
+        """Apply threshold to image
+
+        Args:
+            image (np.ndarray): Source image
+
+        Returns:
+            np.ndarray: Output mask
+        """
+        channel = get_channel(
+            image=image, color_space=self.color_space, channel=self.channel
+        )
+        return cv2.inRange(channel, self.min, self.max)
+
+    def __call__(self, image: np.ndarray) -> np.ndarray:
+        """Apply threshold to image
+
+        Args:
+            image (np.ndarray): Source image
+
+        Returns:
+            np.ndarray: Output mask
+        """
+        return self.threshold(image=image)
+
+
+def get_external_contours(mask):
+    external_contours = []
+    contours, hierarchys = cv2.findContours(
+        mask, mode=cv2.RETR_TREE, method=cv2.CHAIN_APPROX_NONE
+    )
+    if len(contours) == 0:
+        return []
+    for cnt, hier in zip(contours, hierarchys[0]):
+        if hier[-1] == -1:
+            external_contours.append(cnt)
+    if len(external_contours) == 0:
+        return []
+    external_contours.sort(key=lambda x: cv2.contourArea(x, oriented=False))
+    return external_contours
+
+
+def clean_mask(mask, morphologer: Morphologer):
+    mask = morphologer(mask)
+    contours = get_external_contours(mask)
+
+    if len(contours) in [0, 1]:
+        return mask
+
+    cnt = sorted(contours, key=lambda x: cv2.contourArea(x), reverse=True)[0]
+    return cv2.drawContours(
+        np.zeros_like(mask), [cnt], contourIdx=0, color=255, thickness=-1
     )

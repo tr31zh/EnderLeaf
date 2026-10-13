@@ -16,6 +16,7 @@ PT_CHECKPOINTS = PT_ROOT.joinpath("checkpoints")
 
 PT_DI_IMAGES = PT_DATAIN.joinpath("images")
 PT_DI_CROPPED = PT_DI_IMAGES.joinpath("cropped")
+PT_DI_SAM_MASKS = PT_DI_IMAGES.joinpath("sam_masks")
 PT_DI_MASKS = PT_DI_IMAGES.joinpath("masks")
 PT_DI_SEGMENTED = PT_DI_IMAGES.joinpath("segmented")
 PT_DI_NATURALIST = PT_DI_IMAGES.joinpath("inaturalist")
@@ -25,6 +26,7 @@ PT_DI_EXCELS = PT_DATAIN.joinpath("excels")
 
 PT_DO_IMAGES = PT_DATAOUT.joinpath("images")
 PT_DO_PLATES = PT_DO_IMAGES.joinpath("plates")
+PT_DO_CSVS = PT_DATAOUT.joinpath("csv")
 
 PT_TMP_CHECKPOINT = PT_TMP.joinpath("checkpoints")
 PT_TMP_CHK_IGNITE = PT_TMP_CHECKPOINT.joinpath("ignite")

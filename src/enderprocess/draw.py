@@ -21,19 +21,14 @@ from src.consts import (
 from src.image import get_channels
 
 
-def _update_axis(
-    axis,
-    image,
-    title=None,
-    fontsize=18,
-    remove_axis=True,
-    title_loc="center",
+def update_axis(
+    ax, image, title=None, fontsize=18, remove_axis=True, title_loc="center"
 ):
-    axis.imshow(image, origin="upper")
+    ax.imshow(image, origin="upper")
     if title is not None:
-        axis.set_title(title, fontsize=fontsize, loc=title_loc)
+        ax.set_title(title, fontsize=fontsize, loc=title_loc)
     if remove_axis is True:
-        axis.set_axis_off()
+        ax.set_axis_off()
 
 
 def plot_images_with_histograms(

@@ -121,7 +121,7 @@ class OivModel(nn.Module):
     def __init__(
         self,
         backbone: ModelBackbone = ModelBackbone.SWIN_T_224,
-        predicted_vars: list = ["oiv"],
+        predicted_vars: list = [PredictedVariable.OIV],
         prediction_mode: PredictionMode = PredictionMode.REGRESSION,
         num_classes: int = 5,
     ):

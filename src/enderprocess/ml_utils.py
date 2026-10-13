@@ -1,32 +1,44 @@
 from pathlib import Path
 import json
+import math
 
 import numpy as np
 import pandas as pd
 
 from sklearn.metrics import confusion_matrix
 from sklearn.decomposition import PCA
+from sklearn.cross_decomposition import PLSRegression
 from sklearn.preprocessing import StandardScaler, MinMaxScaler
 from sklearn.discriminant_analysis import (
     LinearDiscriminantAnalysis,
     QuadraticDiscriminantAnalysis,
 )
+from sklearn.metrics import root_mean_squared_error
 
-from matplotlib.figure import Figure
 from plotly.subplots import make_subplots
 import plotly.graph_objects as go
 import plotly.express as px
 import plotnine as gg
 
 import torch
+import torch.nn as nn
 from torch.utils.data import Dataset
 
 import albumentations as A
 from albumentations.pytorch import ToTensorV2
 
 from src.consts import PT_DI_SEGMENTED, IMAGENET_MEAN, IMAGENET_STD
-from src.enums import AugKind, PredictedVariable
-from src.image import load_row, load_image
+from src.enums import AugKind, PredictedVariable, VarMode
+from src.image import load_row
+
+
+class RMSE(nn.Module):
+    def __init__(self, *args, reduction: str = "mean", **kwargs):
+        super().__init__()
+        self._mse = nn.MSELoss(reduction=reduction)
+
+    def forward(self, input, target):
+        return torch.sqrt(self._mse(input, target))
 
 
 def get_device() -> str:
@@ -40,6 +52,65 @@ def get_device() -> str:
         if torch.backends.mps.is_built() is True
         else "cuda" if torch.backends.cuda.is_built() else "cpu"
     )
+
+
+def get_augmentations(
+    kinds: list[AugKind],
+    size: int,
+    mean: tuple = IMAGENET_MEAN,
+    std: tuple = IMAGENET_STD,
+    ignore: list[AugKind] = [],
+):
+    aug_list = []
+    for kind in kinds:
+        if kind in ignore:
+            continue
+        match kind:
+            case AugKind.RESIZE:
+                aug_list.append(A.Resize(height=size, width=size))
+            case AugKind.GEOMETRIC:
+                aug_list.extend(
+                    [
+                        A.OneOf(
+                            [A.HorizontalFlip(p=0.2), A.VerticalFlip(p=0.2)], p=0.8
+                        ),
+                        A.Rotate(p=0.7),
+                    ]
+                )
+            case AugKind.FLIP:
+                aug_list.extend(
+                    [A.OneOf([A.HorizontalFlip(p=0.2), A.VerticalFlip(p=0.2)], p=0.8)]
+                )
+            case AugKind.ROTATE:
+                aug_list.extend([A.Rotate(p=0.7)])
+            case AugKind.ROTATE90:
+                aug_list.extend([A.RandomRotate90(p=0.8)])
+            case AugKind.COLOR:
+                aug_list.extend(
+                    [
+                        A.RandomBrightnessContrast(
+                            brightness_limit=0.2, contrast_limit=0.1, p=0.4
+                        ),
+                    ]
+                )
+            case AugKind.NORMALIZE:
+                aug_list.extend([A.Normalize(mean=mean, std=std)])
+            case AugKind.UN_NORMALIZE:
+                aug_list.extend(
+                    [
+                        A.Normalize(
+                            mean=[-m / s for m, s in zip(mean, std)],
+                            std=[1.0 / s for s in std],
+                            always_apply=True,
+                            max_pixel_value=1.0,
+                        )
+                    ]
+                )
+            case AugKind.TO_TENSOR:
+                aug_list.append(ToTensorV2())
+            case _:
+                raise NotImplementedError(f"Unknown kind {kind}")
+    return A.Compose(aug_list)
 
 
 class MaskedAugmentations:
@@ -56,46 +127,13 @@ class MaskedAugmentations:
         self._resize_aug = (
             A.Resize(height=size, width=size) if AugKind.RESIZE in self._kinds else None
         )
-        aug_list = []
-        for kind in self._kinds:
-            match kind:
-                case AugKind.RESIZE:
-                    pass
-                case AugKind.GEOMETRIC:
-                    aug_list.extend(
-                        [
-                            A.OneOf(
-                                [A.HorizontalFlip(p=0.2), A.VerticalFlip(p=0.2)], p=0.8
-                            ),
-                            A.Rotate(p=0.7),
-                        ]
-                    )
-                case AugKind.COLOR:
-                    aug_list.extend(
-                        [
-                            A.RandomBrightnessContrast(
-                                brightness_limit=0.2, contrast_limit=0.1, p=0.4
-                            ),
-                        ]
-                    )
-                case AugKind.NORMALIZE:
-                    aug_list.extend([A.Normalize(mean=mean, std=std)])
-                case AugKind.UN_NORMALIZE:
-                    aug_list.extend(
-                        [
-                            A.Normalize(
-                                mean=[-m / s for m, s in zip(mean, std)],
-                                std=[1.0 / s for s in std],
-                                always_apply=True,
-                                max_pixel_value=1.0,
-                            )
-                        ]
-                    )
-                case AugKind.TO_TENSOR:
-                    pass
-                case _:
-                    raise NotImplementedError(f"Unknown kind {kind}")
-        self._transform_aug = A.Compose(aug_list)
+        self._transform_aug = get_augmentations(
+            kinds=kinds,
+            size=size,
+            mean=mean,
+            std=std,
+            ignore=[AugKind.RESIZE, AugKind.TO_TENSOR],
+        )
         self._to_tensor_aug = ToTensorV2() if AugKind.TO_TENSOR in self._kinds else None
 
     def __call__(self, image):
@@ -321,6 +359,25 @@ def calc_qda(
     return data, col_names, qda, qda.transform(X, y), qda.score(X, y)
 
 
+def calc_plsr(
+    data,
+    target: str,
+    col_filters: list = DEFAULT_COL_FILTERS,
+    keep_columns: list = [],
+    col_names=None,
+    n_components=2,
+):
+    if col_names is None:
+        X = filter_columns(data, col_filters, keep_columns=keep_columns)
+        col_names = X.columns
+    else:
+        X = data[col_names]
+    y = data[target]
+
+    pls = PLSRegression(n_components=n_components).fit(X, y)
+    return data, col_names, pls, pls.transform(X), pls.score(X, y)
+
+
 def get_model_plot_data(
     df: pd.DataFrame,
     model: str,
@@ -336,6 +393,8 @@ def get_model_plot_data(
             func = calc_pca
         case "lda":
             func = calc_lda
+        case "plsr":
+            func = calc_plsr
         case _:
             raise NotImplementedError(f"Unknown model {model}")
     data, columns, model, pc, score = func(
@@ -672,43 +731,115 @@ def plot_confusion_matrix(
 
 def plot_regression_as_cm(
     df: pd.DataFrame,
-    title: str = "",
     add_tiles: bool = True,
     add_violins: bool = True,
+    violin_style="full",
+    add_jitter: bool = True,
+    add_points: bool = False,
     flip_x: bool = True,
     flip_coords: bool = True,
-    target_var: str = "oiv",
+    target_var: PredictedVariable = PredictedVariable.OIV,
+    figure_size: tuple = (8, 6),
 ):
-    predicted_var = f"{target_var}_pred"
+    df_compressed = df.assign(
+        **{
+            target_var.value: target_var.transform(
+                df[target_var.value], VarMode.SOURCE, VarMode.CONTINUOUS
+            ),
+            target_var.pred: target_var.transform(
+                df[target_var.pred], VarMode.SOURCE, VarMode.CONTINUOUS
+            ),
+        }
+    )
+
     p = gg.ggplot(
-        df.sort_values(target_var, ascending=flip_x is False)
+        df_compressed.sort_values(target_var.value, ascending=flip_x is False)
         .assign(
             **{
-                target_var: lambda x: pd.Categorical(
-                    x[target_var], categories=x[target_var].unique()
+                target_var.value: lambda x: pd.Categorical(
+                    x[target_var.value].astype(int),
+                    categories=x[target_var.value].astype(int).unique(),
                 )
             }
         )
-        .assign(opt=lambda x: x[predicted_var].round()),
-        mapping=gg.aes(x=target_var, y=predicted_var, fill=target_var),
+        .assign(round_pred=lambda x: x[target_var.pred].round()),
+        mapping=gg.aes(x=target_var.value, y=target_var.pred, fill=target_var.value),
     )
     if add_tiles is True:
         p += gg.geom_tile(
-            fill="white", color="black", mapping=gg.aes(x=target_var, y="opt")
+            fill="white",
+            color="black",
+            mapping=gg.aes(x=target_var.value, y="round_pred"),
         )
+    if add_jitter is True:
+        p = p + gg.geom_jitter(height=0, random_state=42, alpha=0.2, width=0.2)
+    if add_points is True:
+        p = p + gg.geom_point(alpha=0.2)
     if add_violins is True:
-        p = p + gg.geom_violin(alpha=0.4)
+        p = p + gg.geom_violin(alpha=1, style=violin_style, width=1)
 
-    p = p + gg.geom_jitter(height=0, random_state=42, alpha=0.3)
+    p = p + gg.scale_x_discrete(
+        breaks=list(df_compressed[target_var.value].unique()),
+        labels=[
+            f"{int(val)} ({len(df[df[target_var.value] == val])})"
+            for val in df[target_var.value].unique()
+        ],
+        drop=False,
+    )
+    y_values = pd.concat(
+        [df_compressed[target_var.value], df_compressed[target_var.pred]]
+    )
+    p = p + gg.scale_y_continuous(
+        breaks=list(df_compressed[target_var.value].unique()),
+        labels=list(df[target_var.value].astype(int).unique()),
+        limits=(min(y_values.min(), 0) - 0.5, math.ceil(y_values.max()) + 0.5),
+    )
 
     p = (
         p
-        + gg.scale_fill_discrete(
-            labels=lambda breaks: [int(val) * 2 + 1 for val in breaks]
+        + gg.scale_fill_discrete(labels=lambda breaks: [int(val) for val in breaks])
+        + gg.labs(
+            x="True label",
+            y="Predicted label",
+            title=f"RMSE: {
+                root_mean_squared_error(df_compressed[target_var.value],df_compressed[target_var.pred]):.3f}",
         )
-        + gg.labs(x="True label", y="Predicted label", title=title)
     )
     if flip_coords is True:
         p += gg.coord_flip()
 
-    return p + gg.theme_tufte()
+    return p + gg.theme_tufte() + gg.theme(figure_size=figure_size)
+
+
+def plot_correlation(
+    df: pd.DataFrame,
+    text_size: int = 10,
+    figure_size: tuple[int] | None = (6, 5),
+    title: str | None = "Corrélation des variables",
+):
+    return (
+        gg.ggplot(
+            data=df.corr()
+            .melt(ignore_index=False)
+            .reset_index()
+            .set_axis(labels=["var1", "var2", "value"], axis=1)
+            .assign(lab_text=lambda x: np.round(x.value, 3))
+            .assign(lab_text_color=lambda x: np.where(x.value > 0, 1, -1))
+            .assign(var1=lambda x: x.var1.str.replace("_", " "))
+            .assign(var2=lambda x: x.var2.str.replace("_", " "))
+            .assign(var1=lambda x: pd.Categorical(x.var1, categories=x.var1.unique()))
+            .assign(var2=lambda x: pd.Categorical(x.var2, categories=x.var2.unique())),
+            mapping=gg.aes(x="var1", y="var2", fill="value", color="lab_text_color"),
+        )
+        + gg.geom_tile(width=0.97, height=0.97)
+        + gg.geom_label(mapping=gg.aes(label="lab_text"), fill="white", size=text_size)
+        + gg.scale_fill_gradient2()
+        + gg.scale_color_gradient2(breaks=[])
+        + gg.theme_tufte()
+        + gg.labs(title=title, x="", y="", fill="Corrélation")
+        + gg.theme(
+            axis_text_x=gg.element_text(rotation=45, hjust=1, size=text_size),
+            axis_text_y=gg.element_text(size=text_size),
+            figure_size=figure_size,
+        )
+    )

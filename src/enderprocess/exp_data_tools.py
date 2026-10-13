@@ -574,7 +574,7 @@ def add_leaf_id(df, col_name: str = "leaf_id"):
             + "C"
             + x.col.astype(str)
         }
-    ).assign(leaf_id=lambda x: x.leaf_id.str.lower().str.replace("-", ""))
+    ).assign(**{col_name: lambda x: x[col_name].str.lower().str.replace("-", "")})
 
 
 def merge_data(
@@ -748,3 +748,35 @@ def get_ts_errors(df: pd.DataFrame, start_dpi: int = 3) -> pd.DataFrame:
         .assign(oiv=lambda x: x.oiv.astype(bool))
         .sort_values("leaf_id")
     )
+
+
+def balance_dataset(data: pd.DataFrame, random_state: int = 42) -> pd.DataFrame:
+    result = pd.concat(
+        [
+            data[data.oiv.isin([1, 3, 5, 7])],
+            data[data.necrose == 1],
+            data[(data.oiv == 9) & (data.dpi.isin([5, 6, 7]))],
+        ]
+    ).drop_duplicates()
+    return pd.concat(
+        [
+            result,
+            data[(data.oiv == 9) & (~data.date_time.isin(result.date_time))].sample(
+                n=result.oiv.value_counts().max() - len(result[result.oiv == 9]),
+                random_state=random_state,
+            ),
+        ]
+    )
+
+
+def rebuild_path(root_patth: Path, exp: str, inoc: int, file_name: str) -> Path:
+    return (
+        root_patth.joinpath(exp)
+        .joinpath(f"I{inoc}")
+        .joinpath(file_name)
+        .with_suffix(".png")
+        .resolve()
+    )
+
+def is_file_ok(file_path: Path) -> bool:
+    return file_path.is_file() is True

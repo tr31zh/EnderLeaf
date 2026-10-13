@@ -4,8 +4,10 @@ from collections.abc import Sequence
 import pandas as pd
 
 from sklearn.model_selection import train_test_split
+from sklearn.metrics import root_mean_squared_error, accuracy_score
 
 import torch
+import torch.nn as nn
 from torch.utils.data import DataLoader
 from torch.optim.lr_scheduler import StepLR
 
@@ -15,7 +17,6 @@ import ignite
 from ignite.engine import Engine, Events
 from ignite.metrics import (
     Metric,
-    Loss,
     RunningAverage,
     RootMeanSquaredError,
     MeanSquaredError,
@@ -43,10 +44,11 @@ from src.enums import (
     AugKind,
     PredictedVariable,
     VarMode,
+    LossFn,
     get_dst_mode,
 )
 from src.consts import PT_TMP_CHK_IGNITE, TMP_IGNITE_CHKPT_NAME, PT_ROOT
-from src.ml_utils import get_device
+from src.ml_utils import get_device, RMSE
 from src.file_utils import write_dataframe
 from src.tools import lcl_print
 from src.oiv_models import OivModel, OivDataset
@@ -89,6 +91,7 @@ def invert_score_function(engine):
 
 def prepare_trainer(
     model: OivModel,
+    loss_fn: LossFn,
     optimizer,
     val_loader,
     log_interval: int,
@@ -99,24 +102,24 @@ def prepare_trainer(
 
     match model.prediction_mode:
         case PredictionMode.REGRESSION:
-            criterion = torch.nn.MSELoss()
-            val_metrics = {
-                "loss": Loss(criterion),
-                "rmse": RootMeanSquaredError(),
-                "mse": MeanSquaredError(),
-            }
+            match loss_fn:
+                case LossFn.MSE:
+                    criterion = torch.nn.MSELoss()
+                case LossFn.RMSE:
+                    criterion = RMSE()
+                case LossFn.MAE:
+                    criterion = nn.L1Loss()
+                case _:
+                    raise NotImplementedError(f"Unknown loss '{loss_fn}'")
+            val_metrics = {"rmse": RootMeanSquaredError(), "mse": MeanSquaredError()}
             if len(model.predicted_vars) > 1:
                 val_metrics["individual_rmse"] = IndividualRmse()
         case PredictionMode.ORDINAL_REGRESSION:
             criterion = corn_loss
-            val_metrics = {
-                # "loss": Loss(criterion),
-                "rmse": RootMeanSquaredError(),
-                "mse": MeanSquaredError(),
-            }
+            val_metrics = {"rmse": RootMeanSquaredError(), "mse": MeanSquaredError()}
         case PredictionMode.CLASSIFICATION:
             criterion = torch.nn.CrossEntropyLoss()
-            val_metrics = {"loss": Loss(criterion), "accuracy": Accuracy()}
+            val_metrics = {"accuracy": Accuracy()}
         case _:
             raise NotImplementedError(
                 f"Unknwon mrediction mode {model.prediction_mode}"
@@ -129,10 +132,9 @@ def prepare_trainer(
         y_pred = model(x)
         match model.prediction_mode:
             case PredictionMode.REGRESSION:
-                loss = torch.sqrt(criterion(y_pred, y))
+                loss = criterion(y_pred, y)
             case PredictionMode.ORDINAL_REGRESSION:
                 loss = criterion(y_pred, y, model.num_classes)
-                # print(loss.item())
             case PredictionMode.CLASSIFICATION:
                 loss = criterion(y_pred, y)
             case _:
@@ -217,17 +219,38 @@ def prepare_trainer(
                 f"Global validation results [Epoch:{trainer.state.epoch}] Variables: "
             )
             val_string += ", ".join(
-                f"{var}:{ind_rmse[i]:.3f}" for i, var in enumerate(model.predicted_vars)
+                f"{var.value}:{ind_rmse[i]:.3f}"
+                for i, var in enumerate(model.predicted_vars)
             )
             lcl_print(val_string, log_print_mode=LOG_PRINT_MODE)
             for i, var in enumerate(model.predicted_vars):
                 mlflow.log_metric(
-                    key=f"rmse_{var}", value=ind_rmse[i], step=trainer.state.epoch
+                    key=f"rmse_{var.value}", value=ind_rmse[i], step=trainer.state.epoch
                 )
+
+    @trainer.on(Events.EPOCH_COMPLETED)
+    def memory_fixes(trainer):
+        # lcl_print(
+        #     f"End of epoch allocated memory: {torch.mps.current_allocated_memory()}",
+        #     log_print_mode=LOG_PRINT_MODE,
+        # )
+        # if trainer.state.epoch % 5 == 0:
+        # lcl_print("Clearing memory caches", log_print_mode=LOG_PRINT_MODE)
+        if device == "mps" and torch.backends.mps.is_built() is True:
+            torch.mps.empty_cache()
+            # lcl_print(
+            #     f"After MPS empty_cache allocated memory: {torch.mps.current_allocated_memory()}",
+            #     log_print_mode=LOG_PRINT_MODE,
+            # )
+        # torch.clear_autocast_cache()
+        # lcl_print(
+        #     f"After clear_autocast_cache allocated memory: {torch.mps.current_allocated_memory()}",
+        #     log_print_mode=LOG_PRINT_MODE,
+        # )
 
     if log_progress is True:
         ProgressBar().attach(trainer, ["loss"])
-        ProgressBar().attach(val_evaluator)  # , [val_evaluator.mon_loss])
+        ProgressBar().attach(val_evaluator)
 
     return trainer, val_evaluator
 
@@ -327,7 +350,12 @@ def add_logger(
 
 
 def upload_model_to_logger(
-    model: OivModel, val: pd.DataFrame, val_dataset, batch_size: int, device: str
+    model: OivModel,
+    val: pd.DataFrame,
+    val_dataset,
+    batch_size: int,
+    device: str,
+    logger: mlflow_logger.MLflowLogger,
 ):
     lcl_print("Uploading model...", log_print_mode=LOG_PRINT_MODE)
 
@@ -338,11 +366,42 @@ def upload_model_to_logger(
 
     # Store validation dataset predictions
     lcl_print(f"  - Predicting validation dataset", log_print_mode=LOG_PRINT_MODE)
-    log_csv(
-        model.predict_data(data=val, device=device, batch_size=batch_size),
-        "val_res",
-        folder_name="datasets",
-    )
+    predicted_data = model.predict_data(data=val, device=device, batch_size=batch_size)
+    log_csv(predicted_data, "val_res", folder_name="datasets")
+    for var in model.predicted_vars:
+        y_true = var.transform(
+            predicted_data[var.value],
+            src=VarMode.SOURCE,
+            dst=get_dst_mode(
+                prediction_mode=model.prediction_mode,
+                predicted_vars=model.predicted_vars,
+            ),
+        )
+        y_pred = var.transform(
+            predicted_data[var.pred],
+            src=VarMode.SOURCE,
+            dst=get_dst_mode(
+                prediction_mode=model.prediction_mode,
+                predicted_vars=model.predicted_vars,
+            ),
+        )
+        match model.prediction_mode:
+            case PredictionMode.REGRESSION:
+                logger.log_metric(
+                    f"final_{var.value}_loss", root_mean_squared_error(y_true, y_pred)
+                )
+            case PredictionMode.ORDINAL_REGRESSION:
+                logger.log_metric(
+                    f"final_{var.value}_loss", accuracy_score(y_true, y_pred)
+                )
+            case PredictionMode.CLASSIFICATION:
+                logger.log_metric(
+                    f"final_{var.value}_loss", accuracy_score(y_true, y_pred)
+                )
+            case _:
+                raise NotImplementedError(
+                    f"Unknwon mrediction mode {model.prediction_mode}"
+                )
 
     # Upload model
     lcl_print(f"  - Uploading model with signature", log_print_mode=LOG_PRINT_MODE)
@@ -364,11 +423,12 @@ def train_model(
     max_epochs: int,
     data: pd.DataFrame,
     backbone: ModelBackbone = ModelBackbone.SWIN_T_224,
-    predicted_vars=["oiv"],
-    log_interval: int = 20,
+    loss_fn: LossFn = LossFn.MSE,
+    predicted_vars: list[PredictedVariable] = [PredictedVariable.OIV],
+    log_interval: int = -1,
     learning_rate: float = 1.5e-4,
     model_run_id: str | None = None,
-    early_stoper_patience: int = 4,
+    early_stoper_patience: int = 10,
     early_stoper_threshold: float = 0.01,
     lr_scheduler_step: int = -1,
     lr_scheduler_gamma: float = 0.9,
@@ -378,8 +438,11 @@ def train_model(
     target_exp: str = "OIV",
     stratify_column: str = "strat_col",
     sample_count: int | None = None,
+    random_state: int | None = 42,
     device: str | None = None,
 ):
+    if sample_count is not None:
+        target_exp += "_SMPL"
     arguments = locals()
     device = get_device() if device is None else device
     lcl_print("Train arguments:", log_print_mode=LOG_PRINT_MODE)
@@ -396,7 +459,7 @@ def train_model(
     train, val = train_test_split(
         data,
         test_size=0.1,
-        random_state=42,
+        random_state=random_state,
         stratify=data.strat_col if stratify_column in data else data.oiv,
     )
     train_dataset = OivDataset(
@@ -446,6 +509,7 @@ def train_model(
 
     trainer, val_evaluator = prepare_trainer(
         model=model,
+        loss_fn=loss_fn,
         optimizer=optimizer,
         val_loader=val_loader,
         log_interval=log_interval,
@@ -508,6 +572,7 @@ def train_model(
         logged_params={
             "batch_size": batch_size,
             "model": model.__class__.__name__,
+            "loss_fn": loss_fn,
             "model_run_id": model_run_id,
             "pytorch version": torch.__version__,
             "ignite version": ignite.__version__,
@@ -525,13 +590,15 @@ def train_model(
             "prediction_mode": prediction_mode,
             "image_size": backbone.image_size,
             "backbone": backbone,
-            "predicted_vars": predicted_vars,
+            "predicted_vars": [p.value for p in predicted_vars],
             "short_targets": PredictedVariable.abridge(predicted_vars),
             "prediction_mode": prediction_mode,
             "var_transform": get_dst_mode(
                 prediction_mode=prediction_mode, predicted_vars=predicted_vars
             ),
             "log_interval": log_interval,
+            "train_size": len(train),
+            "val_size": len(val),
         },
         optimizer=optimizer,
         train=train,
@@ -555,6 +622,7 @@ def train_model(
             val_dataset=val_dataset,
             batch_size=batch_size,
             device=device,
+            logger=mlf_logger,
         )
     # except Exception as e:
     #     run_id = None

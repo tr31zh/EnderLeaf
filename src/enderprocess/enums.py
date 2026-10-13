@@ -2,6 +2,13 @@ from enum import Enum
 
 import pandas as pd
 
+from sklearn.model_selection import train_test_split
+
+
+class ExpStatus(Enum):
+    FINISHED = "FINISHED"
+    RUNNING = "RUNNING"
+
 
 class ImageMergeMode(Enum):
     MIN = "min"
@@ -26,10 +33,29 @@ class MonotonicDirection(Enum):
     DECREASING = "DECREASING"
 
 
+class MorphOp(Enum):
+    NONE = "NONE"
+    ERODE = "ERODE"
+    DILATE = "DILATE"
+    OPEN = "OPEN"
+    CLOSE = "CLOSE"
+
+
+class LossFn(Enum):
+    MSE = "MSE"
+    RMSE = "RMSE"
+    MAE = "MAE"
+
+
 class PredictionMode(Enum):
+    """Available prediction modes"""
+
     CLASSIFICATION = "CLASSIFICATION"
+    """Classification mode"""
     REGRESSION = "REGRESSION"
+    """Regression mode"""
     ORDINAL_REGRESSION = "ORDINAL_REGRESSION"
+    """Ordinal regression mode"""
 
     def to_exp_name(self, suffix):
         return f"{suffix}_{self.value}"
@@ -67,9 +93,13 @@ class ModelBackbone(str, Enum):
 
 class LogPrintMode(Enum):
     SKIP = None
+    """Ignore instruction"""
     PRINT = "print"
+    """Use default print statement"""
     PPRINT = "pprint"
+    """Use pretty print statement"""
     LOG = "log"
+    """Log instead of printing"""
 
 
 class VarMode(Enum):
@@ -110,6 +140,24 @@ class PredictedVariable(Enum):
     @property
     def pred(self):
         return self.value + "_pred"
+
+    @property
+    def possible_values(self):
+        match self:
+            case PredictedVariable.OIV:
+                return [1, 3, 5, 7, 9]
+            case PredictedVariable.SPORULATION | PredictedVariable.NECROSE:
+                return [0, 1]
+            case (
+                PredictedVariable.DENSITE_SPORULATION
+                | PredictedVariable.TAILLE_NECROSE
+                | PredictedVariable.SURFACE_NECROSE
+            ):
+                return [1, 3, 5, 7, 9, 11]
+            case PredictedVariable.DPI:
+                return [1, 2, 3, 4, 5, 6, 7]
+            case _:
+                raise NotImplementedError(f"Unknown variable: {self}")
 
     def _scale_down(self, var):
         match self:
@@ -153,7 +201,7 @@ class PredictedVariable(Enum):
                 | PredictedVariable.TAILLE_NECROSE
                 | PredictedVariable.SURFACE_NECROSE
             ):
-                return (var - 1) // 2
+                return (var - 1) / 2
             case (
                 PredictedVariable.SPORULATION
                 | PredictedVariable.NECROSE
@@ -306,7 +354,7 @@ class PredictedVariable(Enum):
                 return PredictedVariable.NECROSE
             case "tn":
                 return PredictedVariable.TAILLE_NECROSE
-            case PredictedVariable.SURFACE_NECROSE:
+            case "sn":
                 return PredictedVariable.SURFACE_NECROSE
             case "d":
                 return PredictedVariable.DPI
@@ -325,10 +373,29 @@ class PredictedVariable(Enum):
     def var_names(columns: list) -> str:
         return [c.value for c in columns]
 
+    @staticmethod
+    def plot_order(vars: list) -> list:
+        return [
+            v
+            for v in [
+                PredictedVariable.OIV,
+                PredictedVariable.SPORULATION,
+                PredictedVariable.NECROSE,
+                PredictedVariable.DPI,
+                PredictedVariable.DENSITE_SPORULATION,
+                PredictedVariable.TAILLE_NECROSE,
+                PredictedVariable.SURFACE_NECROSE,
+            ]
+            if v in vars
+        ]
+
 
 class AugKind(Enum):
     RESIZE = "RESIZE"
     GEOMETRIC = "GEOMETRIC"
+    FLIP = "FLIP"
+    ROTATE = "ROTATE"
+    ROTATE90 = "ROTATE90"
     COLOR = "COLOR"
     NORMALIZE = "NORMALIZE"
     UN_NORMALIZE = "UN_NORMALIZE"
@@ -360,3 +427,61 @@ def transform_variables(
             for v in variables
         }
     )
+
+
+class TrainMode(Enum):
+    STANDARD = "STANDARD"
+    NO_DPI6 = "NO_DPI6"
+    SAMPLE_GEN = "SAMPLE_GEN"
+
+    def transform_data(self, data) -> pd.DataFrame:
+        match self:
+            case TrainMode.STANDARD:
+                return data
+            case TrainMode.NO_DPI6:
+                return data[
+                    ~((data.dpi == 6) & (data.exp == "Exp26DM09"))
+                    | (data.type == "thd")
+                ]
+            case TrainMode.SAMPLE_GEN:
+                df_keep = data[(data.exp != "Exp26DM09") | (data.type == "thd")]
+                df_sample = data[(data.exp == "Exp26DM09") & (data.type == "g")]
+                df_genotypes = pd.DataFrame(
+                    df_sample[df_sample.dpi == 6].groupby("gen").oiv.mean() // 2 - 1
+                ).reset_index()
+                df_genotypes, _ = train_test_split(
+                    df_genotypes,
+                    test_size=0.2,
+                    stratify=df_genotypes.oiv,
+                    random_state=42,
+                )
+                return pd.concat(
+                    [df_keep, df_sample[df_sample.gen.isin(df_genotypes.gen)]]
+                )
+            case _:
+                raise NotImplementedError("Unknown mode {self}")
+
+    def split_train_val_test(self, data) -> tuple:
+        match self:
+            case TrainMode.STANDARD:
+                return train_test_split(
+                    data, test_size=0.09, random_state=42, stratify=data["strat_col"]
+                )
+            case TrainMode.NO_DPI6:
+                return data, None
+            case TrainMode.SAMPLE_GEN:
+                return data, None
+            case _:
+                raise NotImplementedError("Unknown mode {self}")
+
+    @property
+    def target_exp(self) -> str:
+        match self:
+            case TrainMode.STANDARD:
+                return "OIV"
+            case TrainMode.NO_DPI6:
+                return "OIV_N6"
+            case TrainMode.SAMPLE_GEN:
+                return "OIV_SMPL_GEN"
+            case _:
+                raise NotImplementedError("Unknown mode {self}")
