@@ -101,7 +101,7 @@ def prepare_trainer(
     lcl_print("Adding loops...")
 
     match model.prediction_mode:
-        case PredictionMode.REGRESSION:
+        case PredictionMode.REGRESSION | PredictionMode.FULL_RANGE_REGRESSION:
             match loss_fn:
                 case LossFn.MSE:
                     criterion = torch.nn.MSELoss()
@@ -131,7 +131,7 @@ def prepare_trainer(
         x, y = batch["image"].to(device), batch["label"].to(device)
         y_pred = model(x)
         match model.prediction_mode:
-            case PredictionMode.REGRESSION:
+            case PredictionMode.REGRESSION | PredictionMode.FULL_RANGE_REGRESSION:
                 loss = criterion(y_pred, y)
             case PredictionMode.ORDINAL_REGRESSION:
                 loss = criterion(y_pred, y, model.num_classes)
@@ -156,7 +156,7 @@ def prepare_trainer(
             x, y = batch["image"].to(device), batch["label"].to(device)
             y_pred = model(x)
             match model.prediction_mode:
-                case PredictionMode.REGRESSION:
+                case PredictionMode.REGRESSION | PredictionMode.FULL_RANGE_REGRESSION:
                     pass
                 case PredictionMode.ORDINAL_REGRESSION:
                     y_pred = corn_label_from_logits(y_pred).type(torch.float32)
@@ -173,7 +173,11 @@ def prepare_trainer(
     val_evaluator.mon_loss = (
         "rmse"
         if model.prediction_mode
-        in [PredictionMode.REGRESSION, PredictionMode.ORDINAL_REGRESSION]
+        in [
+            PredictionMode.REGRESSION,
+            PredictionMode.FULL_RANGE_REGRESSION,
+            PredictionMode.ORDINAL_REGRESSION,
+        ]
         else "accuracy"
     )
     # RunningAverage(output_transform=lambda x: x).attach(val_evaluator, "loss")
@@ -198,7 +202,8 @@ def prepare_trainer(
         val_evaluator.run(val_loader)
         val_string = (
             "Global validation"
-            if model.prediction_mode == PredictionMode.REGRESSION
+            if model.prediction_mode
+            in [PredictionMode.REGRESSION, PredictionMode.FULL_RANGE_REGRESSION]
             and len(model.predicted_vars) > 1
             else "Validation"
         )
@@ -211,7 +216,8 @@ def prepare_trainer(
         lcl_print(val_string, log_print_mode=LOG_PRINT_MODE)
 
         if (
-            model.prediction_mode == PredictionMode.REGRESSION
+            model.prediction_mode
+            in [PredictionMode.REGRESSION, PredictionMode.FULL_RANGE_REGRESSION]
             and len(model.predicted_vars) > 1
         ):
             ind_rmse = val_evaluator.state.metrics["individual_rmse"]
@@ -281,6 +287,10 @@ def add_logger(
 ):
     lcl_print("Creating logger...", log_print_mode=LOG_PRINT_MODE)
     # Set experiment
+    lcl_print(
+        f"  - Adding run to experiment '{prediction_mode}' with suffix '{target_exp}', named: {prediction_mode.to_exp_name(target_exp)}.",
+        log_print_mode=LOG_PRINT_MODE,
+    )
     mlflow.set_experiment(prediction_mode.to_exp_name(target_exp))
 
     # Define a Tensorboard logger
@@ -321,7 +331,8 @@ def add_logger(
         metric_names=(
             ["loss", "rmse", "mse"]
             if (
-                model.prediction_mode == PredictionMode.REGRESSION
+                model.prediction_mode
+                in [PredictionMode.REGRESSION, PredictionMode.FULL_RANGE_REGRESSION]
                 and len(model.predicted_vars) > 1
             )
             else "all"
@@ -386,7 +397,7 @@ def upload_model_to_logger(
             ),
         )
         match model.prediction_mode:
-            case PredictionMode.REGRESSION:
+            case PredictionMode.REGRESSION | PredictionMode.FULL_RANGE_REGRESSION:
                 logger.log_metric(
                     f"final_{var.value}_loss", root_mean_squared_error(y_true, y_pred)
                 )
@@ -442,7 +453,7 @@ def train_model(
     device: str | None = None,
 ):
     if sample_count is not None:
-        target_exp += "_SMPL"
+        target_exp += f"_S{sample_count}"
     arguments = locals()
     device = get_device() if device is None else device
     lcl_print("Train arguments:", log_print_mode=LOG_PRINT_MODE)

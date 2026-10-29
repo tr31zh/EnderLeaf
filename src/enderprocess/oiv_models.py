@@ -91,7 +91,8 @@ class OivDataset(Dataset):
                         .values,
                         dtype=torch.float32,
                     )
-                    if self.prediction_mode == PredictionMode.REGRESSION
+                    if self.prediction_mode
+                    in [PredictionMode.REGRESSION, PredictionMode.FULL_RANGE_REGRESSION]
                     else torch.tensor(
                         self.data.iloc[idx][self.predicted_vars[0].value],
                         dtype=torch.long,
@@ -159,7 +160,7 @@ class OivModel(nn.Module):
             in_features = out_features
         self.mlp = nn.Sequential(*layers)
         match self.prediction_mode:
-            case PredictionMode.REGRESSION:
+            case PredictionMode.REGRESSION | PredictionMode.FULL_RANGE_REGRESSION:
                 self.head = nn.Linear(in_features, len(self.predicted_vars))
             case PredictionMode.CLASSIFICATION:
                 self.head = nn.Sequential(
@@ -218,16 +219,26 @@ class OivModel(nn.Module):
 
         return ret
 
-    def predict_data(self, data: pd.DataFrame, device: str, batch_size: int = 32):
+    def predict_data(
+        self,
+        data: pd.DataFrame,
+        device: str,
+        batch_size: int = 32,
+        predicted_vars: list = [PredictedVariable.OIV],
+    ):
         predictions = []
         self.eval()
-        for batch in DataLoader(
-            dataset=OivDataset(
-                data=data,
-                aug_kinds=[AugKind.RESIZE, AugKind.NORMALIZE, AugKind.TO_TENSOR],
-                image_size=self.image_size,
-            ),
-            batch_size=batch_size,
+        for batch in tqdm(
+            DataLoader(
+                dataset=OivDataset(
+                    data=data,
+                    aug_kinds=[AugKind.RESIZE, AugKind.NORMALIZE, AugKind.TO_TENSOR],
+                    predicted_vars=predicted_vars,
+                    image_size=self.image_size,
+                    prediction_mode=self.prediction_mode,
+                ),
+                batch_size=batch_size,
+            )
         ):
             predictions.append(self.predict(batch["image"].to(device)))
         predictions = np.concat(predictions, axis=1)
@@ -238,7 +249,7 @@ class OivModel(nn.Module):
     def predict(self, x, *args, **kwargs):
         result = self(x)
         match self.prediction_mode:
-            case PredictionMode.REGRESSION:
+            case PredictionMode.REGRESSION | PredictionMode.FULL_RANGE_REGRESSION:
                 pass
             case PredictionMode.CLASSIFICATION:
                 result = torch.argmax(result, dim=1).unsqueeze(1)
@@ -248,12 +259,21 @@ class OivModel(nn.Module):
                 raise NotImplementedError(
                     f"Unknown prediction mode: {self.prediction_mode}"
                 )
+        print("Predict", flush=True)
         return np.asarray(
             [
                 var.transform(
                     result[:, i].to("cpu").detach().numpy(),
                     src=self.var_mode,
-                    dst=VarMode.SOURCE,
+                    dst=(
+                        VarMode.SOURCE
+                        if self.prediction_mode
+                        in [
+                            PredictionMode.CLASSIFICATION,
+                            PredictionMode.ORDINAL_REGRESSION,
+                        ]
+                        else VarMode.CONTINUOUS_AS_SOURCE
+                    ),
                 )
                 for i, var in enumerate(self.predicted_vars)
             ]

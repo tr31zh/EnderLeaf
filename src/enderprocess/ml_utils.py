@@ -13,7 +13,7 @@ from sklearn.discriminant_analysis import (
     LinearDiscriminantAnalysis,
     QuadraticDiscriminantAnalysis,
 )
-from sklearn.metrics import root_mean_squared_error
+from sklearn.metrics import root_mean_squared_error, mean_absolute_error
 
 from plotly.subplots import make_subplots
 import plotly.graph_objects as go
@@ -740,6 +740,10 @@ def plot_regression_as_cm(
     flip_coords: bool = True,
     target_var: PredictedVariable = PredictedVariable.OIV,
     figure_size: tuple = (8, 6),
+    error_measure: str = "rmse",
+    rank_error: bool = True,
+    true_label_mae: bool = False,
+    true_label_cardinal: bool = True,
 ):
     df_compressed = df.assign(
         **{
@@ -754,6 +758,7 @@ def plot_regression_as_cm(
 
     p = gg.ggplot(
         df_compressed.sort_values(target_var.value, ascending=flip_x is False)
+        .assign(offset_jitter=lambda x: x[target_var.value] + 0.85)
         .assign(
             **{
                 target_var.value: lambda x: pd.Categorical(
@@ -771,12 +776,23 @@ def plot_regression_as_cm(
             color="black",
             mapping=gg.aes(x=target_var.value, y="round_pred"),
         )
-    if add_jitter is True:
-        p = p + gg.geom_jitter(height=0, random_state=42, alpha=0.2, width=0.2)
-    if add_points is True:
-        p = p + gg.geom_point(alpha=0.2)
     if add_violins is True:
         p = p + gg.geom_violin(alpha=1, style=violin_style, width=1)
+    if add_jitter is True:
+        jitter_mapping = (
+            None
+            if add_violins is False or violin_style == "full"
+            else gg.aes(x="offset_jitter")
+        )
+        p = p + gg.geom_jitter(
+            mapping=jitter_mapping,
+            height=0,
+            random_state=42,
+            alpha=0.4,
+            width=0.1,
+        )
+    if add_points is True:
+        p = p + gg.geom_point(alpha=0.2, color="black")
 
     p = p + gg.scale_x_discrete(
         breaks=list(df_compressed[target_var.value].unique()),
@@ -794,15 +810,40 @@ def plot_regression_as_cm(
         labels=list(df[target_var.value].astype(int).unique()),
         limits=(min(y_values.min(), 0) - 0.5, math.ceil(y_values.max()) + 0.5),
     )
+    # p = p + gg.scale_color_discrete(
+    #     breaks=list(df_compressed[target_var.value].unique()),
+    #     labels=list(df[target_var.value].astype(int).unique()),
+    # )
+    p = p + gg.scale_fill_discrete(
+        breaks=[],
+        labels=[],
+    )
 
+    yt, yp = (
+        (df_compressed[target_var.value], df_compressed[target_var.pred])
+        if rank_error is True
+        else (df[target_var.value], df[target_var.pred])
+    )
+    err_val = (
+        root_mean_squared_error(yt, yp)
+        if error_measure == "rmse"
+        else mean_absolute_error(yt, yp)
+    )
+    err_name = "RMSE" if error_measure == "rmse" else "MAE"
     p = (
         p
-        + gg.scale_fill_discrete(labels=lambda breaks: [int(val) for val in breaks])
+        + gg.scale_fill_discrete(
+            breaks=[],
+            labels=[],
+        )
+        # + gg.scale_fill_discrete(
+        #     labels=lambda breaks: [int(val) * 2 + 1 for val in breaks]
+        # )
         + gg.labs(
             x="True label",
             y="Predicted label",
-            title=f"RMSE: {
-                root_mean_squared_error(df_compressed[target_var.value],df_compressed[target_var.pred]):.3f}",
+            fill="",
+            title=f"{err_name}: {err_val:.3f}",
         )
     )
     if flip_coords is True:

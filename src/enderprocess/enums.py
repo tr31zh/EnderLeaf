@@ -53,7 +53,9 @@ class PredictionMode(Enum):
     CLASSIFICATION = "CLASSIFICATION"
     """Classification mode"""
     REGRESSION = "REGRESSION"
-    """Regression mode"""
+    """Regression with compressed values"""
+    FULL_RANGE_REGRESSION = "FULL_RANGE_REGRESSION"
+    """Regression with compressed values"""
     ORDINAL_REGRESSION = "ORDINAL_REGRESSION"
     """Ordinal regression mode"""
 
@@ -104,9 +106,15 @@ class LogPrintMode(Enum):
 
 class VarMode(Enum):
     SOURCE = "SOURCE"
+    """Identical to source"""
     COMPRESSED = "COMPRESSED"
+    """Discrete values without gaps"""
     CONTINUOUS = "CONTINUOUS"
+    """Continuous values without gaps"""
+    CONTINUOUS_AS_SOURCE = "CONTINUOUS_AS_SOURCE"
+    """Source tranformed into floating values"""
     SCALED_TO_ONE = "SCALED_TO_ONE"
+    """Scaled to 1"""
 
 
 class PredictedVariable(Enum):
@@ -176,22 +184,23 @@ class PredictedVariable(Enum):
             case _:
                 raise NotImplementedError(f"Unknown variable: {self}")
 
-    def _scale_up(self, var):
+    def _scale_up(self, var, to_int: bool):
         match self:
             case PredictedVariable.OIV:
-                return var * 8 + 1
+                result = var * 8 + 1
             case PredictedVariable.SPORULATION | PredictedVariable.NECROSE:
-                return var
+                result = var
             case (
                 PredictedVariable.DENSITE_SPORULATION
                 | PredictedVariable.TAILLE_NECROSE
                 | PredictedVariable.SURFACE_NECROSE
             ):
-                return var * 10 + 1
+                result = var * 10 + 1
             case PredictedVariable.DPI:
-                return var * 7
+                result = var * 7
             case _:
                 raise NotImplementedError(f"Unknown variable: {self}")
+        return result.astype(int) if to_int is True else result
 
     def _compress(self, var, to_int: bool):
         match self:
@@ -201,16 +210,16 @@ class PredictedVariable(Enum):
                 | PredictedVariable.TAILLE_NECROSE
                 | PredictedVariable.SURFACE_NECROSE
             ):
-                return (var - 1) / 2
+                result = (var - 1) / 2
             case (
                 PredictedVariable.SPORULATION
                 | PredictedVariable.NECROSE
                 | PredictedVariable.DPI
             ):
-                return var
+                result = var
             case _:
                 raise NotImplementedError(f"Unknown variable: {self}")
-        return var.astype(int) if to_int is True else var
+        return result.astype(int) if to_int is True else result
 
     def _expand(self, var, to_int: bool):
         match self:
@@ -220,16 +229,16 @@ class PredictedVariable(Enum):
                 | PredictedVariable.TAILLE_NECROSE
                 | PredictedVariable.SURFACE_NECROSE
             ):
-                return var * 2 + 1
+                result = var * 2 + 1
             case (
                 PredictedVariable.SPORULATION
                 | PredictedVariable.NECROSE
                 | PredictedVariable.DPI
             ):
-                return var
+                result = var
             case _:
                 raise NotImplementedError(f"Unknown variable: {self}")
-        return var.astype(int) if to_int is True else var
+        return result.astype(int) if to_int is True else result
 
     def transform(self, var, src, dst: VarMode):
         match src:
@@ -237,6 +246,8 @@ class PredictedVariable(Enum):
                 match dst:
                     case VarMode.SOURCE:
                         return var
+                    case VarMode.CONTINUOUS_AS_SOURCE:
+                        return var.astype(float)
                     case VarMode.COMPRESSED:
                         return self._compress(var, to_int=True)
                     case VarMode.CONTINUOUS:
@@ -251,7 +262,11 @@ class PredictedVariable(Enum):
                         return self._expand(var, to_int=True)
                     case VarMode.COMPRESSED:
                         return var
-                    case VarMode.CONTINUOUS | VarMode.SCALED_TO_ONE:
+                    case (
+                        VarMode.CONTINUOUS
+                        | VarMode.SCALED_TO_ONE
+                        | VarMode.CONTINUOUS_AS_SOURCE
+                    ):
                         raise NotImplementedError(f"No transform from {src} to {dst}")
                     case _:
                         raise NotImplementedError(f"Unknown dst variable mode: {dst}")
@@ -259,6 +274,8 @@ class PredictedVariable(Enum):
                 match dst:
                     case VarMode.SOURCE:
                         return self._expand(var, to_int=True)
+                    case VarMode.CONTINUOUS_AS_SOURCE:
+                        return self._expand(var, to_int=False)
                     case VarMode.COMPRESSED | VarMode.SCALED_TO_ONE:
                         raise NotImplementedError(f"No transform from {src} to {dst}")
                     case VarMode.CONTINUOUS:
@@ -268,15 +285,29 @@ class PredictedVariable(Enum):
             case VarMode.SCALED_TO_ONE:
                 match dst:
                     case VarMode.SOURCE:
-                        return self._scale_up(var)
+                        return self._scale_up(var, to_int=True)
+                    case VarMode.CONTINUOUS_AS_SOURCE:
+                        return self._scale_up(var, to_int=False)
                     case VarMode.COMPRESSED | VarMode.CONTINUOUS:
                         raise NotImplementedError(f"No transform from {src} to {dst}")
                     case VarMode.SCALED_TO_ONE:
                         return var
                     case _:
                         raise NotImplementedError(f"Unknown dst variable mode: {dst}")
+            case VarMode.CONTINUOUS_AS_SOURCE:
+                match dst:
+                    case VarMode.CONTINUOUS_AS_SOURCE:
+                        return var
+                    case VarMode.SOURCE:
+                        return var.astype(int)
+                    case VarMode.COMPRESSED|VarMode.CONTINUOUS|VarMode.SCALED_TO_ONE:
+                        raise NotImplementedError(f"No transform from {src} to {dst}")
+                    case _:
+                        raise NotImplementedError(f"Unknown dst variable mode: {dst}")
             case _:
-                raise NotImplementedError(f"Unknown src variable mode: {src}")
+                raise NotImplementedError(
+                    f"Unknown src variable mode: {src}, dst={dst}"
+                )
 
     @staticmethod
     def all() -> list:
@@ -405,12 +436,19 @@ class AugKind(Enum):
 def get_dst_mode(
     prediction_mode: PredictionMode, predicted_vars: list[PredictedVariable]
 ) -> VarMode:
-    return (
-        VarMode.COMPRESSED
-        if prediction_mode
-        in [PredictionMode.CLASSIFICATION, PredictionMode.ORDINAL_REGRESSION]
-        else VarMode.CONTINUOUS if len(predicted_vars) == 1 else VarMode.SCALED_TO_ONE
-    )
+    match prediction_mode:
+        case PredictionMode.CLASSIFICATION | PredictionMode.ORDINAL_REGRESSION:
+            return VarMode.COMPRESSED
+        case PredictionMode.FULL_RANGE_REGRESSION:
+            return VarMode.CONTINUOUS_AS_SOURCE
+        case PredictionMode.REGRESSION:
+            return (
+                VarMode.CONTINUOUS
+                if len(predicted_vars) == 1
+                else VarMode.SCALED_TO_ONE
+            )
+        case _:
+            raise NotImplementedError(f"Unknwon prediction mode: '{prediction_mode}'")
 
 
 def transform_variables(
@@ -433,10 +471,11 @@ class TrainMode(Enum):
     STANDARD = "STANDARD"
     NO_DPI6 = "NO_DPI6"
     SAMPLE_GEN = "SAMPLE_GEN"
+    HAIR_DETECTION = "HAIR_DETECTION"
 
     def transform_data(self, data) -> pd.DataFrame:
         match self:
-            case TrainMode.STANDARD:
+            case TrainMode.STANDARD | TrainMode.HAIR_DETECTION:
                 return data
             case TrainMode.NO_DPI6:
                 return data[
@@ -467,9 +506,7 @@ class TrainMode(Enum):
                 return train_test_split(
                     data, test_size=0.09, random_state=42, stratify=data["strat_col"]
                 )
-            case TrainMode.NO_DPI6:
-                return data, None
-            case TrainMode.SAMPLE_GEN:
+            case TrainMode.NO_DPI6 | TrainMode.SAMPLE_GEN | TrainMode.HAIR_DETECTION:
                 return data, None
             case _:
                 raise NotImplementedError("Unknown mode {self}")
@@ -483,5 +520,7 @@ class TrainMode(Enum):
                 return "OIV_N6"
             case TrainMode.SAMPLE_GEN:
                 return "OIV_SMPL_GEN"
+            case TrainMode.HAIR_DETECTION:
+                return "HAIR"
             case _:
                 raise NotImplementedError("Unknown mode {self}")
