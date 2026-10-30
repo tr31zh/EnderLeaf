@@ -575,86 +575,86 @@ def train_model(
     else:
         lcl_print("Skipping LR scheduler", log_print_mode=LOG_PRINT_MODE)
 
-    # try:
+    try:
     # Add logger
-    mlf_logger = add_logger(
-        model=model,
-        trainer=trainer,
-        logged_params={
-            "batch_size": batch_size,
-            "model": model.__class__.__name__,
-            "loss_fn": loss_fn,
-            "model_run_id": model_run_id,
-            "pytorch version": torch.__version__,
-            "ignite version": ignite.__version__,
-            "cuda version": torch.version.cuda,
-            "mlflow version": mlflow.__version__,
-            "max epochs": max_epochs,
-            "learning_rate": learning_rate,
-            "early_stoper_patience": early_stoper_patience,
-            "early_stoper_threshold": early_stoper_threshold,
-            "lr_scheduler_step": lr_scheduler_step,
-            "lr_scheduler_gamma": lr_scheduler_gamma,
-            "optimizer": type(optimizer).__name__,
-            "log_progress": log_progress,
-            "upload_model": upload_model,
-            "prediction_mode": prediction_mode,
-            "image_size": backbone.image_size,
-            "backbone": backbone,
-            "predicted_vars": [p.value for p in predicted_vars],
-            "short_targets": PredictedVariable.abridge(predicted_vars),
-            "prediction_mode": prediction_mode,
-            "var_transform": get_dst_mode(
-                prediction_mode=prediction_mode, predicted_vars=predicted_vars
-            ),
-            "log_interval": log_interval,
-            "train_size": len(train),
-            "val_size": len(val),
-        },
-        optimizer=optimizer,
-        train=train,
-        train_dataset=train_dataset,
-        val=val,
-        val_dataset=val_dataset,
-        evaluator=val_evaluator,
-        target_exp=target_exp,
-        prediction_mode=prediction_mode,
-    )
-
-    # Train model
-    lcl_print("Training model...", log_print_mode=LOG_PRINT_MODE)
-    trainer.run(train_loader, max_epochs=max_epochs)
-
-    # Upload model
-    if upload_model is True:
-        upload_model_to_logger(
+        mlf_logger = add_logger(
             model=model,
+            trainer=trainer,
+            logged_params={
+                "batch_size": batch_size,
+                "model": model.__class__.__name__,
+                "loss_fn": loss_fn,
+                "model_run_id": model_run_id,
+                "pytorch version": torch.__version__,
+                "ignite version": ignite.__version__,
+                "cuda version": torch.version.cuda,
+                "mlflow version": mlflow.__version__,
+                "max epochs": max_epochs,
+                "learning_rate": learning_rate,
+                "early_stoper_patience": early_stoper_patience,
+                "early_stoper_threshold": early_stoper_threshold,
+                "lr_scheduler_step": lr_scheduler_step,
+                "lr_scheduler_gamma": lr_scheduler_gamma,
+                "optimizer": type(optimizer).__name__,
+                "log_progress": log_progress,
+                "upload_model": upload_model,
+                "prediction_mode": prediction_mode,
+                "image_size": backbone.image_size,
+                "backbone": backbone,
+                "predicted_vars": [p.value for p in predicted_vars],
+                "short_targets": PredictedVariable.abridge(predicted_vars),
+                "prediction_mode": prediction_mode,
+                "var_transform": get_dst_mode(
+                    prediction_mode=prediction_mode, predicted_vars=predicted_vars
+                ),
+                "log_interval": log_interval,
+                "train_size": len(train),
+                "val_size": len(val),
+            },
+            optimizer=optimizer,
+            train=train,
+            train_dataset=train_dataset,
             val=val,
             val_dataset=val_dataset,
-            batch_size=batch_size,
-            device=device,
-            logger=mlf_logger,
+            evaluator=val_evaluator,
+            target_exp=target_exp,
+            prediction_mode=prediction_mode,
         )
-    # except Exception as e:
-    #     run_id = None
-    #     try:
-    #         mlflow.log_params({"failure_class": type(e).__name__})
-    #         mlflow.log_params({"failure_message": str(e)})
-    #     except:
-    #         pass
-    #     lcl_print(f"failure_class: {type(e).__name__}", log_print_mode=LOG_PRINT_MODE)
-    #     lcl_print(f"failure_message: {str(e)}", log_print_mode=LOG_PRINT_MODE)
-    #     if mlflow.active_run() is not None:
-    #         mlflow.end_run(status=RunStatus.to_string(RunStatus.FAILED))
-    # else:
-    run_id = mlflow.active_run().info.run_id
-    mlflow.end_run(status=RunStatus.to_string(RunStatus.FINISHED))
-    lcl_print("--> Training ended", log_print_mode=LOG_PRINT_MODE)
-    # finally:
-    del model
-    del trainer
-    gc.collect()
-    if device == "mps" and torch.backends.mps.is_built() is True:
-        torch.mps.empty_cache()
+
+        # Train model
+        lcl_print("Training model...", log_print_mode=LOG_PRINT_MODE)
+        trainer.run(train_loader, max_epochs=max_epochs)
+
+        # Upload model
+        if upload_model is True:
+            upload_model_to_logger(
+                model=model,
+                val=val,
+                val_dataset=val_dataset,
+                batch_size=batch_size,
+                device=device,
+                logger=mlf_logger,
+            )
+    except Exception as e:
+        run_id = None
+        try:
+            mlflow.log_params({"failure_class": type(e).__name__})
+            mlflow.log_params({"failure_message": str(e)})
+        except:
+            pass
+        lcl_print(f"failure_class: {type(e).__name__}", log_print_mode=LOG_PRINT_MODE)
+        lcl_print(f"failure_message: {str(e)}", log_print_mode=LOG_PRINT_MODE)
+        if mlflow.active_run() is not None:
+            mlflow.end_run(status=RunStatus.to_string(RunStatus.FAILED))
+    else:
+        run_id = mlflow.active_run().info.run_id
+        mlflow.end_run(status=RunStatus.to_string(RunStatus.FINISHED))
+    finally:
+        del model
+        del trainer
+        gc.collect()
+        if device == "mps" and torch.backends.mps.is_built() is True:
+            torch.mps.empty_cache()
+        lcl_print("--> Training ended", log_print_mode=LOG_PRINT_MODE)
 
     return run_id

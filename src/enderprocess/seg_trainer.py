@@ -1,4 +1,5 @@
 import logging
+import gc
 from pathlib import Path
 from collections import defaultdict
 
@@ -22,7 +23,7 @@ from torch import nn
 from torch.utils.data import Dataset, DataLoader
 from torch.optim.lr_scheduler import StepLR
 
-from torchmetrics.classification import Dice, BinaryJaccardIndex
+from torchmetrics.segmentation import MeanIoU, DiceScore
 
 import segmentation_models_pytorch as smp
 
@@ -38,6 +39,7 @@ from ignite.handlers.param_scheduler import LRScheduler
 import mlflow
 from mlflow.models import infer_signature
 from mlflow.pytorch import log_model
+from mlflow.entities import RunStatus
 
 from src.consts import PT_TMP_CHK_IGNITE
 from src.enums import AugKind, LogPrintMode
@@ -65,8 +67,8 @@ def load_image(image: Path | np.ndarray, is_mask: str | bool = False) -> np.ndar
 
 # MARK: Evaluator
 LOSSES: dict = {
-    "Dice": Dice(average="micro", ignore_index=0),
-    "IoU": BinaryJaccardIndex(),
+    "Dice": DiceScore(num_classes=2, include_background=True),
+    "IoU": MeanIoU(include_background=True),
 }
 
 
@@ -89,8 +91,8 @@ class StaticSegmentationEvaluator:
         gt_mask = load_image(mask, is_mask="binary") if isinstance(mask, Path) else mask
         if self.transform is not None:
             gt_mask = self.transform(image=gt_mask)["image"]
-        pred_mask = torch.from_numpy(pred_mask.astype(int))
-        gt_mask = torch.from_numpy(gt_mask.astype(int))
+        pred_mask = torch.from_numpy(pred_mask.astype(int)).unsqueeze(0)
+        gt_mask = torch.from_numpy(gt_mask.astype(int)).unsqueeze(0)
         return {k: v(pred_mask, gt_mask).item() for k, v in LOSSES.items()}
 
     def evaluate(
@@ -333,7 +335,7 @@ class DiscSegmenterNet(nn.Module):
             self.probabilities(image=image, device=device) <= self.threshold,
             0,
             1 if mask_mode == "binary" else 255,
-        )
+        ).astype(int)
 
     def draw_image(self, image: Path | np.ndarray, kind: str) -> np.ndarray | None:
         """Draws requested image
@@ -455,11 +457,11 @@ def prepare_model(
 
     lcl_print("Optimizer & criterion", log_print_mode=LOG_PRINT_MODE)
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
-    criterion = smp.losses.DiceLoss(mode="binary", ignore_index=0, log_loss=True)
+    criterion = smp.losses.DiceLoss(mode="binary")
     val_metrics = {
         "loss": Loss(criterion),
-        "Dice": Loss(smp.losses.DiceLoss(mode="binary", ignore_index=0, log_loss=True)),
-        "IoU": Loss(smp.losses.JaccardLoss(mode="binary", log_loss=True)),
+        "Dice": Loss(smp.losses.DiceLoss(mode="binary")),
+        "IoU": Loss(smp.losses.JaccardLoss(mode="binary")),
     }
 
     return model, criterion, optimizer, val_metrics
@@ -665,7 +667,7 @@ def add_logger(
 
 def upload_model_to_logger(
     model: DiscSegmenterNet,
-    mlf_logger,
+    mlf_logger: mlflow_logger.MLflowLogger,
     scale: int,
     val_dataset: DiscSegmentationDataset,
     device: str = get_device(),
@@ -693,12 +695,15 @@ def upload_model_to_logger(
         mask_paths=val_dataset.masks,
         silent=log_progress is False,
     )
+    for k, v in eval_dict.items():
+        if "mean" in k or "max" in k or "min" in k:
+            mlf_logger.log_metric(f"final_{k}", v)
 
     lcl_print("Uploading datasets", log_print_mode=LOG_PRINT_MODE)
     log_csv(
         df=pd.DataFrame(
-            data={"file_name": [Path(f).name for f in eval_dict["file_path"]]}
-            | {k: eval_dict[k] for k in ["Dice", "IoU", "accuracy"]}
+            data={"image_name": [Path(f).name for f in eval_dict["image_name"]]}
+            | {k: eval_dict[k] for k in LOSSES.keys()}
         ),
         name="eval_data",
         folder_name="metrics",
@@ -725,8 +730,8 @@ def upload_model_to_logger(
 def train_model(
     images: list,
     masks: list,
-    batch_size: int,
-    max_epochs: int,
+    batch_size: int = 64,
+    max_epochs: int = 1000,
     architecture: str = "Unet",
     encoder_name: str = "resnet34",
     scale: int = 32,
@@ -803,69 +808,76 @@ def train_model(
         early_stoper_min_delta=early_stoper_min_delta,
     )
 
-    # try:
-    # Add logger
-    mlf_logger = add_logger(
-        trainer=trainer,
-        model=model,
-        logged_params={
-            "batch_size": batch_size,
-            "model": model.__class__.__name__,
-            "pytorch version": torch.__version__,
-            "ignite version": ignite.__version__,
-            "cuda version": torch.version.cuda,
-            "mlflow version": mlflow.__version__,
-            "dataset": "PST",
-            "max epochs": max_epochs,
-            "scale": scale,
-            "checkpoints_n_saved": checkpoints_n_saved,
-            "device": device,
-            "learning_rate": learning_rate,
-            "early_stoper_patience": early_stoper_patience,
-            "early_stoper_min_delta": early_stoper_min_delta,
-            "lr_scheduler_step": lr_scheduler_step,
-            "lr_scheduler_gamma": lr_scheduler_gamma,
-            "optimizer": type(optimizer).__name__,
-            "criterion": type(criterion).__name__,
-            "architecture": architecture,
-            "encoder_name": encoder_name,
-            "log_progress": log_progress,
-        },
-        optimizer=optimizer,
-        train=train_dataset,
-        val=val_dataset,
-        val_evaluator=val_evaluator,
-    )
+    try:
+        # Add logger
+        mlf_logger = add_logger(
+            trainer=trainer,
+            model=model,
+            logged_params={
+                "batch_size": batch_size,
+                "model": model.__class__.__name__,
+                "pytorch version": torch.__version__,
+                "ignite version": ignite.__version__,
+                "cuda version": torch.version.cuda,
+                "mlflow version": mlflow.__version__,
+                "dataset": "PST",
+                "max epochs": max_epochs,
+                "scale": scale,
+                "checkpoints_n_saved": checkpoints_n_saved,
+                "device": device,
+                "learning_rate": learning_rate,
+                "early_stoper_patience": early_stoper_patience,
+                "early_stoper_min_delta": early_stoper_min_delta,
+                "lr_scheduler_step": lr_scheduler_step,
+                "lr_scheduler_gamma": lr_scheduler_gamma,
+                "optimizer": type(optimizer).__name__,
+                "criterion": type(criterion).__name__,
+                "architecture": architecture,
+                "encoder_name": encoder_name,
+                "log_progress": log_progress,
+            },
+            optimizer=optimizer,
+            train=train_dataset,
+            val=val_dataset,
+            val_evaluator=val_evaluator,
+        )
 
-    # Train model
-    lcl_print("Training model", log_print_mode=LOG_PRINT_MODE)
-    trainer.run(train_loader, max_epochs=max_epochs)
-    model.set_threshold(dataset=val_dataset, silent=log_progress is False)
+        # Train model
+        lcl_print("Training model", log_print_mode=LOG_PRINT_MODE)
+        trainer.run(train_loader, max_epochs=max_epochs)
+        model.set_threshold(dataset=val_dataset, silent=log_progress is False)
 
-    # Upload model
-    # upload_model_to_logger(
-    #     model=model,
-    #     mlf_logger=mlf_logger,
-    #     scale=scale,
-    #     val_dataset=val_dataset,
-    #     device=device,
-    #     log_progress=log_progress,
-    # )
-    # except Exception as e:
-    #     try:
-    #         mlflow.log_params({"failure_class": type(e).__name__})
-    #         mlflow.log_params({"failure_message": str(e)})
-    #     except:
-    #         pass
-    #     lcl_print(f"failure_class: {type(e).__name__}", log_print_mode=LOG_PRINT_MODE)
-    #     lcl_print(f"failure_message: {str(e)}", log_print_mode=LOG_PRINT_MODE)
-    #     if mlflow.active_run() is not None:
-    #         mlflow.end_run(status=RunStatus.to_string(RunStatus.FAILED))
-    # else:
-    #     mlflow.end_run(status=RunStatus.to_string(RunStatus.FINISHED))
-    lcl_print("--> Trained ended", log_print_mode=LOG_PRINT_MODE)
+        # Upload model
+        upload_model_to_logger(
+            model=model,
+            mlf_logger=mlf_logger,
+            scale=scale,
+            val_dataset=val_dataset,
+            device=device,
+            log_progress=log_progress,
+        )
+    except Exception as e:
+        try:
+            mlflow.log_params({"failure_class": type(e).__name__})
+            mlflow.log_params({"failure_message": str(e)})
+        except:
+            pass
+        lcl_print(f"failure_class: {type(e).__name__}", log_print_mode=LOG_PRINT_MODE)
+        lcl_print(f"failure_message: {str(e)}", log_print_mode=LOG_PRINT_MODE)
+        if mlflow.active_run() is not None:
+            mlflow.end_run(status=RunStatus.to_string(RunStatus.FAILED))
+    else:
+        run_id = mlflow.active_run().info.run_id
+        mlflow.end_run(status=RunStatus.to_string(RunStatus.FINISHED))
+    finally:
+        del model
+        del trainer
+        gc.collect()
+        if device == "mps" and torch.backends.mps.is_built() is True:
+            torch.mps.empty_cache()
+        lcl_print("--> Training ended", log_print_mode=LOG_PRINT_MODE)
 
-    if device == "mps" and torch.backends.mps.is_built() is True:
-        torch.mps.empty_cache()
+    return run_id
 
-    return model
+def get_model(run_id) -> DiscSegmenterNet:
+    return mlflow.pytorch.load_model(f"runs:/{run_id}/model")

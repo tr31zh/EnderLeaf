@@ -23,11 +23,11 @@ def get_exp_names() -> list[str]:
 
 def get_runs(
     experiment_names: list[PredictionMode] = [PredictionMode.REGRESSION],
-    exp_suuffix:str="OIV",
+    exp_suuffix: str = "OIV",
     order_by: str | list[str] | None = "metrics.final_oiv_loss",
     ascending: bool = True,
     target_vars: list[PredictedVariable] | None = None,
-    status: list[ExpStatus] = [ExpStatus.FINISHED],
+    status: list[ExpStatus] | None = [ExpStatus.FINISHED],
 ) -> pd.DataFrame:
     """Filter runs from the target experiments
 
@@ -47,13 +47,14 @@ def get_runs(
         experiment_names=[
             (
                 en.to_exp_name(suffix=exp_suuffix)
-                if isinstance(PredictionMode.ORDINAL_REGRESSION, PredictionMode)
+                if isinstance(en, PredictionMode)
                 else en
             )
             for en in experiment_names
         ],
     )
-    df = df[df.status.isin([es.value for es in status])]
+    if status:
+        df = df[df.status.isin([es.value for es in status])]
     if order_by is not None:
         df = df.sort_values(order_by, ascending=ascending)
     if target_vars is not None and "params.short_targets" in df:
