@@ -1,5 +1,6 @@
 from enum import Enum
 
+import numpy as np
 import pandas as pd
 
 from sklearn.model_selection import train_test_split
@@ -115,6 +116,8 @@ class VarMode(Enum):
     """Source tranformed into floating values"""
     SCALED_TO_ONE = "SCALED_TO_ONE"
     """Scaled to 1"""
+    LOG = "LOG"
+    """Transform using log"""
 
 
 class PredictedVariable(Enum):
@@ -254,6 +257,8 @@ class PredictedVariable(Enum):
                         return self._compress(var, to_int=False)
                     case VarMode.SCALED_TO_ONE:
                         return self._scale_down(var)
+                    case VarMode.LOG:
+                        return np.log(var)
                     case _:
                         raise NotImplementedError(f"Unknown dst variable mode: {dst}")
             case VarMode.COMPRESSED:
@@ -266,6 +271,7 @@ class PredictedVariable(Enum):
                         VarMode.CONTINUOUS
                         | VarMode.SCALED_TO_ONE
                         | VarMode.CONTINUOUS_AS_SOURCE
+                        | VarMode.LOG
                     ):
                         raise NotImplementedError(f"No transform from {src} to {dst}")
                     case _:
@@ -276,7 +282,7 @@ class PredictedVariable(Enum):
                         return self._expand(var, to_int=True)
                     case VarMode.CONTINUOUS_AS_SOURCE:
                         return self._expand(var, to_int=False)
-                    case VarMode.COMPRESSED | VarMode.SCALED_TO_ONE:
+                    case VarMode.COMPRESSED | VarMode.SCALED_TO_ONE | VarMode.LOG:
                         raise NotImplementedError(f"No transform from {src} to {dst}")
                     case VarMode.CONTINUOUS:
                         return var
@@ -288,7 +294,7 @@ class PredictedVariable(Enum):
                         return self._scale_up(var, to_int=True)
                     case VarMode.CONTINUOUS_AS_SOURCE:
                         return self._scale_up(var, to_int=False)
-                    case VarMode.COMPRESSED | VarMode.CONTINUOUS:
+                    case VarMode.COMPRESSED | VarMode.CONTINUOUS | VarMode.LOG:
                         raise NotImplementedError(f"No transform from {src} to {dst}")
                     case VarMode.SCALED_TO_ONE:
                         return var
@@ -300,7 +306,27 @@ class PredictedVariable(Enum):
                         return var
                     case VarMode.SOURCE:
                         return var.astype(int)
-                    case VarMode.COMPRESSED|VarMode.CONTINUOUS|VarMode.SCALED_TO_ONE:
+                    case (
+                        VarMode.COMPRESSED
+                        | VarMode.CONTINUOUS
+                        | VarMode.SCALED_TO_ONE
+                        | VarMode.LOG
+                    ):
+                        raise NotImplementedError(f"No transform from {src} to {dst}")
+                    case _:
+                        raise NotImplementedError(f"Unknown dst variable mode: {dst}")
+            case VarMode.LOG:
+                match dst:
+                    case VarMode.LOG:
+                        return var
+                    case VarMode.SOURCE:
+                        return np.exp(var)
+                    case (
+                        VarMode.COMPRESSED
+                        | VarMode.CONTINUOUS
+                        | VarMode.SCALED_TO_ONE
+                        | VarMode.CONTINUOUS_AS_SOURCE
+                    ):
                         raise NotImplementedError(f"No transform from {src} to {dst}")
                     case _:
                         raise NotImplementedError(f"Unknown dst variable mode: {dst}")

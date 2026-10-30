@@ -28,22 +28,6 @@ from src.ml_utils import MaskedAugmentations
 torch.set_float32_matmul_precision("high")
 
 
-def scale_var(data: pd.Series, col: str, expand: bool, as_int: bool) -> pd.Series:
-    match col:
-        case "oiv" | "densite_sporulation" | "taille_necrose" | "surface_necrosee":
-            result = data * 2 + 1 if expand else (data - 1) // 2
-        case "sporulation" | "necrose" | "dpi":
-            result = data
-        case _:
-            raise NotImplementedError(f"Unknown column '{col}")
-    return result.astype(int) if as_int is True else result
-
-
-def normalize_var(data: pd.Series) -> pd.Series:
-    data = data - data.min()
-    return data / data.max()
-
-
 class OivDataset(Dataset):
     def __init__(
         self,
