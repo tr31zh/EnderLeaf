@@ -71,3 +71,20 @@ RENAMED_COLUMNS = [
     "densite_sporulation",
     "taille_necrose",
 ]
+
+METABOLITES_FULL = [
+    "CER_002_Ceramide2",
+    "CER_003_Ceramide3",
+    "CER_004_Ceramide4",
+    "GL_001_DEPG",
+    # "CER_MAX",
+    # "ALL_MAX",
+]
+METABOLITES_SHORT = [
+    "CER_2",
+    "CER_3",
+    "CER_4",
+    "GL_1",
+    # "CER_MAX",
+    # "ALL_MAX",
+]

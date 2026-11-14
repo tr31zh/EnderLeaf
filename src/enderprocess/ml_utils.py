@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import math
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -14,6 +15,7 @@ from sklearn.discriminant_analysis import (
     QuadraticDiscriminantAnalysis,
 )
 from sklearn.metrics import root_mean_squared_error, mean_absolute_error
+from sklearn.model_selection import train_test_split
 
 from plotly.subplots import make_subplots
 import plotly.graph_objects as go
@@ -366,16 +368,29 @@ def calc_plsr(
     keep_columns: list = [],
     col_names=None,
     n_components=2,
+    **kwargs,
 ):
-    if col_names is None:
-        X = filter_columns(data, col_filters, keep_columns=keep_columns)
-        col_names = X.columns
+    if kwargs.get("split_data", False) is True:
+        train, val = train_test_split(data, test_size=0.2)
+        if col_names is None:
+            X_train = filter_columns(train, col_filters, keep_columns=keep_columns)
+            col_names = X_train.columns
+        else:
+            X_train = train[col_names]
+        y_train = train[target]
+        y_val = val[target]
+        X_val = val[col_names]
+        pls = PLSRegression(n_components=n_components).fit(X_train, y_train)
+        return val, col_names, pls, pls.transform(X_val), pls.score(X_val, y_val)
     else:
-        X = data[col_names]
-    y = data[target]
-
-    pls = PLSRegression(n_components=n_components).fit(X, y)
-    return data, col_names, pls, pls.transform(X), pls.score(X, y)
+        if col_names is None:
+            X = filter_columns(data, col_filters, keep_columns=keep_columns)
+            col_names = X.columns
+        else:
+            X = data[col_names]
+        y = data[target]
+        pls = PLSRegression(n_components=n_components).fit(X, y)
+        return data, col_names, pls, pls.transform(X), pls.score(X, y)
 
 
 def get_model_plot_data(
@@ -387,6 +402,7 @@ def get_model_plot_data(
     keep_columns: list = [],
     col_names=None,
     n_components=2,
+    **kwargs,
 ) -> pd.DataFrame:
     match model.lower():
         case "pca":
@@ -404,6 +420,7 @@ def get_model_plot_data(
         col_filters=col_filters,
         keep_columns=keep_columns,
         n_components=n_components,
+        **kwargs,
     )
     result = {
         "df": pd.DataFrame(
@@ -857,10 +874,11 @@ def plot_correlation(
     text_size: int = 10,
     figure_size: tuple[int] | None = (6, 5),
     title: str | None = "Corrélation des variables",
+    method: Literal["pearson", "kendall", "spearman"] = "pearson",
 ):
     return (
         gg.ggplot(
-            data=df.corr()
+            data=df.corr(method=method)
             .melt(ignore_index=False)
             .reset_index()
             .set_axis(labels=["var1", "var2", "value"], axis=1)

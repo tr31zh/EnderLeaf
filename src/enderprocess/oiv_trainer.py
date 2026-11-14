@@ -20,6 +20,7 @@ from ignite.metrics import (
     RunningAverage,
     RootMeanSquaredError,
     MeanSquaredError,
+    MeanAbsoluteError,
     Accuracy,
 )
 from ignite.metrics.metric import reinit__is_reduced, sync_all_reduce
@@ -111,7 +112,11 @@ def prepare_trainer(
                     criterion = nn.L1Loss()
                 case _:
                     raise NotImplementedError(f"Unknown loss '{loss_fn}'")
-            val_metrics = {"rmse": RootMeanSquaredError(), "mse": MeanSquaredError()}
+            val_metrics = {
+                "rmse": RootMeanSquaredError(),
+                "mse": MeanSquaredError(),
+                "mae": MeanAbsoluteError(),
+            }
             if len(model.predicted_vars) > 1:
                 val_metrics["individual_rmse"] = IndividualRmse()
         case PredictionMode.ORDINAL_REGRESSION:
@@ -576,7 +581,7 @@ def train_model(
         lcl_print("Skipping LR scheduler", log_print_mode=LOG_PRINT_MODE)
 
     try:
-    # Add logger
+        # Add logger
         mlf_logger = add_logger(
             model=model,
             trainer=trainer,

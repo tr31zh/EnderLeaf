@@ -6,7 +6,7 @@ from tqdm import tqdm
 import numpy as np
 import pandas as pd
 
-from src.consts import ODD_NUMBERS, NEEDED_COLUMNS, RENAMED_COLUMNS
+from src.consts import ODD_NUMBERS, NEEDED_COLUMNS, RENAMED_COLUMNS, METABOLITES_SHORT
 from src.enums import MonotonicDirection
 from src.file_utils import read_dataframe, write_dataframe
 from src.draw import plot_rejected_hist
@@ -769,6 +769,35 @@ def balance_dataset(data: pd.DataFrame, random_state: int = 42) -> pd.DataFrame:
     )
 
 
+def balance_metabolites_dataset(
+    df: pd.DataFrame,
+    bin_count: int,
+    metabolites: list[str] = METABOLITES_SHORT,
+    sample_factor: int = 20,
+):
+    df_ = df.copy()
+    # df_[metabolites] = df_[metabolites] / df_[metabolites].max()
+    df["sum_var"] = df_[metabolites].sum(axis=1)
+    df = df.sort_values("sum_var")
+    transformed_var, bins = pd.qcut(
+        df.sum_var, q=bin_count, duplicates="drop", labels=False, retbins=True
+    )
+    # return transformed_var, bins
+    new_var = "sum_var_cat"
+    df[new_var] = transformed_var
+    sample_count = df[new_var].value_counts().min()
+    result = pd.DataFrame()
+    for val in df[new_var].unique():
+        df_ = df[df[new_var] == val]
+        result = pd.concat(
+            [result, df_.sample(n=min(sample_count * sample_factor, len(df_)))]
+        )
+    return result
+    return pd.concat(
+        [df[df[new_var] == cat].sample(n=sample_count) for cat in df[new_var].unique()]
+    )
+
+
 def rebuild_path(root_patth: Path, exp: str, inoc: int, file_name: str) -> Path:
     return (
         root_patth.joinpath(exp)
@@ -777,6 +806,7 @@ def rebuild_path(root_patth: Path, exp: str, inoc: int, file_name: str) -> Path:
         .with_suffix(".png")
         .resolve()
     )
+
 
 def is_file_ok(file_path: Path) -> bool:
     return file_path.is_file() is True

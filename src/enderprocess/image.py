@@ -515,6 +515,7 @@ def concat_tile_resize(
     interpolation=cv2.INTER_CUBIC,
     width: int | None = None,
     height: int | None = None,
+    row_count:int|None=None,
 ) -> np.ndarray:
     """Builds mosaic image from list of images
 
@@ -527,6 +528,8 @@ def concat_tile_resize(
     Returns:
         np.ndarray: Mosaic
     """
+    if row_count is not None:
+        im_list_2d = np.array_split(im_list_2d, row_count)
     im_list_v = [
         hconcat_resize_min(im_list_h, interpolation=interpolation, height=height)
         for im_list_h in im_list_2d
