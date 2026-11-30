@@ -116,7 +116,7 @@ class MemoryFilter(logging.Filter):
     def filter(self, record):
         """Annotate the log record with the process memory usage and its trend
 
-        Args:
+        Attfributes:
             record (logging.LogRecord): The record to enrich with memory data.
 
         Returns:
@@ -1564,7 +1564,7 @@ def fullscren_page(route) -> ft.View:
 
 
 def confirm_exit_dialog(dialog_text: str, actions: list):
-    """Builds a non-modal confirmation dialog for the window-close prompts
+    """Builds a modal confirmation dialog for the window-close prompts
 
     Args:
         dialog_text (str): Message shown to the user requesting confirmation.
@@ -1574,7 +1574,7 @@ def confirm_exit_dialog(dialog_text: str, actions: list):
         ft.AlertDialog: The configured confirmation dialog.
     """
     return ft.AlertDialog(
-        modal=False,
+        modal=True,
         title=ft.Text("Please confirm"),
         content=ft.Text(dialog_text),
         actions=actions,
