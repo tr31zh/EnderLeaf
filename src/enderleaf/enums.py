@@ -1,5 +1,7 @@
 from enum import Enum
 
+from src.enderscope.enderlights_pi import CardinalPoint
+
 
 class FocusMode(Enum):
     """Modes for adjusting the camera focus"""
@@ -50,33 +52,25 @@ class ImageMergeMethod(Enum):
     )
 
 
-class CardPoint(Enum):
-    """Cardinal directions for light positioning"""
-    NORTH = "NORTH"
-    EAST = "EAST"
-    SOUTH = "SOUTH"
-    WEST = "WEST"
-
-
-# Each entry is one lighting configuration: the list of CardPoint quarters of
+# Each entry is one lighting configuration: the list of CardinalPoint quarters of
 # the LED ring to illuminate. The order is OFF, FULL, then the single-quadrant
 # (one-fourth), two-quadrant (two-fourths), and three-quadrant (three-fourths)
 # configurations that LightsCycle groups below.
 LIGHTS_CONF = [
     [],
-    [CardPoint.EAST, CardPoint.NORTH, CardPoint.WEST, CardPoint.SOUTH],
-    [CardPoint.NORTH],
-    [CardPoint.WEST],
-    [CardPoint.SOUTH],
-    [CardPoint.EAST],
-    [CardPoint.NORTH, CardPoint.WEST],
-    [CardPoint.WEST, CardPoint.SOUTH],
-    [CardPoint.SOUTH, CardPoint.EAST],
-    [CardPoint.EAST, CardPoint.NORTH],
-    [CardPoint.NORTH, CardPoint.WEST, CardPoint.SOUTH],
-    [CardPoint.EAST, CardPoint.WEST, CardPoint.SOUTH],
-    [CardPoint.EAST, CardPoint.NORTH, CardPoint.SOUTH],
-    [CardPoint.EAST, CardPoint.NORTH, CardPoint.WEST],
+    [CardinalPoint.EAST, CardinalPoint.NORTH, CardinalPoint.WEST, CardinalPoint.SOUTH],
+    [CardinalPoint.NORTH],
+    [CardinalPoint.WEST],
+    [CardinalPoint.SOUTH],
+    [CardinalPoint.EAST],
+    [CardinalPoint.NORTH, CardinalPoint.WEST],
+    [CardinalPoint.WEST, CardinalPoint.SOUTH],
+    [CardinalPoint.SOUTH, CardinalPoint.EAST],
+    [CardinalPoint.EAST, CardinalPoint.NORTH],
+    [CardinalPoint.NORTH, CardinalPoint.WEST, CardinalPoint.SOUTH],
+    [CardinalPoint.EAST, CardinalPoint.WEST, CardinalPoint.SOUTH],
+    [CardinalPoint.EAST, CardinalPoint.NORTH, CardinalPoint.SOUTH],
+    [CardinalPoint.EAST, CardinalPoint.NORTH, CardinalPoint.WEST],
 ]
 LEN_LIGHTS_CONF = len(LIGHTS_CONF)
 

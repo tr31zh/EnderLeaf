@@ -14,6 +14,7 @@ from dataclasses import dataclass
 import json
 import socket
 import paramiko
+import traceback
 
 import numpy as np
 from PIL import Image
@@ -68,7 +69,7 @@ except:
     addresses = {}
 
 
-LOCAL_CLIENTS = True
+LOCAL_CLIENTS = False
 if LOCAL_CLIENTS is True or not addresses:
     # Local/development mode: spawn a fixed number of nodes on sequential
     # localhost ports and treat this client as the main (coordinating) node.
@@ -94,6 +95,23 @@ COLOUR_ACCENT = ft.Colors.GREEN_100
 FULLSCREEN_COLOUR_ACCENT = ft.Colors.BLUE_100
 COLOUR_BACKGROUND = ft.Colors.SURFACE_CONTAINER_HIGH
 COLOUR_DETAIL = ft.Colors.GREY_600
+PT_DST_NODE_OUTPUT = Path("/").joinpath(
+    "home", "ender", "code", "EnderLeaf", "data", "node_output"
+)
+
+
+def node_to_local_data_path(node_path: Path, local_root: Path) -> Path:
+    """Converts a node path into a local path. Both paths must be within the data folder
+
+    Args:
+        node_path (Path): Path in the distant node
+        local_root (Path): Local root path
+
+    Returns:
+        Path: Transformed path
+    """
+    return local_root.joinpath(*node_path.parts[node_path.parts.index("data") + 2 :])
+
 
 # One completion event per node, used to synchronise task execution across the
 # distributed nodes. Cleared after every run_task call.
@@ -675,12 +693,8 @@ class NodeUi:
         # Derive the local mirror paths from the tail of the remote path that
         # follows the shared "output" segment, for the received and validated
         # copies respectively.
-        received_file = PT_IMAGES_RECEIVED.joinpath(
-            *src_file.parts[src_file.parts.index("output") + 1 :]
-        )
-        validated_file = PT_IMAGES_VALIDATED.joinpath(
-            *src_file.parts[src_file.parts.index("output") + 1 :]
-        )
+        received_file = node_to_local_data_path(src_file, PT_IMAGES_RECEIVED)
+        validated_file = node_to_local_data_path(src_file, PT_IMAGES_VALIDATED)
         # Only download when no validated copy exists and the received copy is
         # either missing or out of date (different size from the remote).
         if not validated_file.is_file() and (
@@ -729,17 +743,9 @@ class NodeUi:
         """
         # For each remote subfolder, create the matching received and validated
         # local folders.
-        for src_fld in list_remote_folders(sftp, "/home/ender/code/EnderLeaf/output"):
-            ensure_folder(
-                PT_IMAGES_RECEIVED.joinpath(
-                    *src_fld.parts[src_fld.parts.index("output") + 1 :]
-                )
-            )
-            ensure_folder(
-                PT_IMAGES_VALIDATED.joinpath(
-                    *src_fld.parts[src_fld.parts.index("output") + 1 :]
-                )
-            )
+        for src_fld in list_remote_folders(sftp, str(PT_DST_NODE_OUTPUT)):
+            ensure_folder(node_to_local_data_path(src_fld, PT_IMAGES_RECEIVED))
+            ensure_folder(node_to_local_data_path(src_fld, PT_IMAGES_VALIDATED))
 
     async def transfer_loop(self) -> bool:
         """Run one SSH/SFTP transfer round for this node's remote output.
@@ -766,10 +772,11 @@ class NodeUi:
                 pkey=paramiko.Ed25519Key.from_private_key_file(
                     Path.home().joinpath(".ssh/id_ed25519")
                 ),
+                timeout=10,
             )
             sftp = ssh.open_sftp()
             try:
-                sftp.stat("/home/ender/code/EnderLeaf/output")
+                sftp.stat(str(PT_DST_NODE_OUTPUT))
             except FileNotFoundError:
                 # No remote output folder yet; go idle and check again later.
                 log(
@@ -782,7 +789,7 @@ class NodeUi:
                 return True
             try:
                 self.create_local_folders(sftp=sftp)
-                src_files = list_remote_files(sftp, "/home/ender/code/EnderLeaf/output")
+                src_files = list_remote_files(sftp, str(PT_DST_NODE_OUTPUT))
                 if len(src_files) > 0:
                     log(
                         level=LogLevel.INFO,
@@ -816,9 +823,7 @@ class NodeUi:
                 log(level=LogLevel.ERROR, message=f"SFTP exception: {str(e)}")
                 return False
             finally:
-                remaining_files = len(
-                    list_remote_files(sftp, "/home/ender/code/EnderLeaf/output")
-                )
+                remaining_files = len(list_remote_files(sftp, str(PT_DST_NODE_OUTPUT)))
                 sftp.close()
         except Exception as e:
             log(level=LogLevel.ERROR, message=f"SSH exception: {str(e)}")
@@ -926,8 +931,8 @@ class NodeUi:
             value (FileTransferStatus): The new file-transfer status.
         """
         # if (
-        #     self._ft_status == FileTransferStatus.PAUSED
-        #     and value == FileTransferStatus.ACTIVE
+        #     self._ft_status == FileTransferStatus.ACTIVE
+        #     and value == FileTransferStatus.PAUSED
         # ):
         #     print(traceback.print_stack())
         # print(f"{self._ft_status} -> {value}")
@@ -963,9 +968,9 @@ class NodeUi:
         self.ft_status_text.value = self._ft_status.value
         match self._ft_status:
             case FileTransferStatus.ACTIVE:
-                message = "Starting file transfer"
+                message = "Ffile transfer started"
             case FileTransferStatus.PAUSED:
-                message = "Node busy, deffering file transfer"
+                message = "File transfer paused"
             case FileTransferStatus.STOP_REQUESTED:
                 message = "Stopping transfer files task"
             case FileTransferStatus.STOPPED:

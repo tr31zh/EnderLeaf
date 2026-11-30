@@ -40,13 +40,12 @@ from src.enderscope.scan_patterns import (
 )
 from src.enderscope.bed import bed
 from src.enderscope.async_serial import list_ports, Stage
-from src.enderscope.enderlights_pi import Enderlights, default_leds
+from src.enderscope.enderlights_pi import Enderlights, default_leds, CardinalPoint
 
 from src.enderleaf.const import FM_BREN, PRECISE_TIME_FORMAT, MIN_HD_SPACE, PT_NODE_OUTPUT
 from src.enderleaf.enums import (
     CameraState,
     CropMode,
-    CardPoint,
     LightsCycle,
     MsgType,
     LogLevel,
@@ -1169,22 +1168,22 @@ class EnderLeafController(object):
             await self.shutter(False, 2)
             qr_data = await try_qr_code("QR code detection failed, tryng with LEDs off")
         if check_qr_code(qr_data, need_info=need_info) is False:
-            self.set_led_ring(True, [CardPoint.NORTH])
+            self.set_led_ring(True, [CardinalPoint.NORTH])
             qr_data = await try_qr_code(
                 "QR code detection failed, tryng with north light"
             )
         if check_qr_code(qr_data, need_info=need_info) is False:
-            self.set_led_ring(True, [CardPoint.EAST])
+            self.set_led_ring(True, [CardinalPoint.EAST])
             qr_data = await try_qr_code(
                 "QR code detection failed, tryng with east light"
             )
         if check_qr_code(qr_data, need_info=need_info) is False:
-            self.set_led_ring(True, [CardPoint.SOUTH])
+            self.set_led_ring(True, [CardinalPoint.SOUTH])
             qr_data = await try_qr_code(
                 "QR code detection failed, tryng with south light"
             )
         if check_qr_code(qr_data, need_info=need_info) is False:
-            self.set_led_ring(True, [CardPoint.WEST])
+            self.set_led_ring(True, [CardinalPoint.WEST])
             qr_data = await try_qr_code(
                 "QR code detection failed, tryng with west light"
             )
@@ -1536,13 +1535,13 @@ class EnderLeafController(object):
             now = dt.now()
             now_str = format_datetime(t=now, time_format=PRECISE_TIME_FORMAT)
             card_str = ""
-            if CardPoint.NORTH in light_conf:
+            if CardinalPoint.NORTH in light_conf:
                 card_str += "n"
-            if CardPoint.EAST in light_conf:
+            if CardinalPoint.EAST in light_conf:
                 card_str += "e"
-            if CardPoint.SOUTH in light_conf:
+            if CardinalPoint.SOUTH in light_conf:
                 card_str += "s"
-            if CardPoint.WEST in light_conf:
+            if CardinalPoint.WEST in light_conf:
                 card_str += "w"
             file_path = dst_folder.joinpath(
                 f"{exp_name}#{inoc}#{plate}#{r}#{c}#{card_str}#{now_str}"
@@ -1566,10 +1565,10 @@ class EnderLeafController(object):
                 "second": [now.second + (now.microsecond // 1000) / 1000],
                 "job_ts": [start_ts],
                 "cycle_id": [cycle_id],
-                "north": [CardPoint.NORTH in light_conf],
-                "east": [CardPoint.EAST in light_conf],
-                "south": [CardPoint.SOUTH in light_conf],
-                "west": [CardPoint.WEST in light_conf],
+                "north": [CardinalPoint.NORTH in light_conf],
+                "east": [CardinalPoint.EAST in light_conf],
+                "south": [CardinalPoint.SOUTH in light_conf],
+                "west": [CardinalPoint.WEST in light_conf],
                 "light_cycle": [light_cycle.name],
                 "center_on_leaf": [center_on_leaf],
                 "height": [z],

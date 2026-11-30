@@ -19,7 +19,16 @@ except:
 
     import numpy as np
 
-from src.enderleaf.enums import CardPoint
+
+
+
+class CardinalPoint(Enum):
+    """Cardinal directions for light positioning"""
+    NORTH = "NORTH"
+    EAST = "EAST"
+    SOUTH = "SOUTH"
+    WEST = "WEST"
+
 
 
 @dataclass
@@ -81,30 +90,30 @@ class Enderlights:
         """
         self.pixels[index] = value
 
-    def cardinal(self, cardinal_point: CardPoint) -> tuple[int, int]:
+    def cardinal(self, cardinal_point: CardinalPoint) -> tuple[int, int]:
         """Return the start and end pixel indices for a cardinal quarter
 
         Args:
-            cardinal_point (CardPoint): Cardinal quarter of the ring.
+            cardinal_point (CardinalPoint): Cardinal quarter of the ring.
 
         Returns:
             tuple[int, int]: (start, end) pixel indices of the quarter.
         """
         match cardinal_point:
-            case CardPoint.NORTH:
+            case CardinalPoint.NORTH:
                 return (0, self.led_count // 4 - 1)
-            case CardPoint.EAST:
+            case CardinalPoint.EAST:
                 return (self.led_count // 4, self.led_count // 2 - 1)
-            case CardPoint.SOUTH:
+            case CardinalPoint.SOUTH:
                 return (self.led_count // 2, self.led_count // 4 * 3 - 1)
-            case CardPoint.WEST:
+            case CardinalPoint.WEST:
                 return (self.led_count // 4 * 3, self.led_count - 1)
 
-    def set_cardinal(self, card_point: CardPoint, value: tuple) -> None:
+    def set_cardinal(self, card_point: CardinalPoint, value: tuple) -> None:
         """Set all pixels of a cardinal quarter to a value
 
         Args:
-            card_point (CardPoint): Cardinal quarter of the ring.
+            card_point (CardinalPoint): Cardinal quarter of the ring.
             value (tuple): RGB value to set.
         """
         start, end = self.cardinal(cardinal_point=card_point)
@@ -112,13 +121,13 @@ class Enderlights:
 
     def set_cardinals(
         self,
-        card_points: list[CardPoint],
+        card_points: list[CardinalPoint],
         value: tuple = (255, 255, 255),
     ) -> None:
         """Set all pixels of several cardinal quarters to a value
 
         Args:
-            card_points (list[CardPoint]): Cardinal quarters to set.
+            card_points (list[CardinalPoint]): Cardinal quarters to set.
             value (tuple, optional): RGB value to set. Defaults to (255, 255, 255).
         """
         self.fill((0, 0, 0))
@@ -162,7 +171,7 @@ class Enderlights:
         Returns:
             np.ndarray: Pixels of the north quarter.
         """
-        start, end = self.cardinal(CardPoint.NORTH)
+        start, end = self.cardinal(CardinalPoint.NORTH)
         return self[start : end + 1]
 
     @north.setter
@@ -172,7 +181,7 @@ class Enderlights:
         Args:
             value (tuple): RGB value to set.
         """
-        self.set_cardinal(CardPoint.NORTH, value)
+        self.set_cardinal(CardinalPoint.NORTH, value)
 
     @property
     def east(self) -> np.ndarray:
@@ -181,7 +190,7 @@ class Enderlights:
         Returns:
             np.ndarray: Pixels of the east quarter.
         """
-        start, end = self.cardinal(CardPoint.EAST)
+        start, end = self.cardinal(CardinalPoint.EAST)
         return self[start : end + 1]
 
     @east.setter
@@ -191,7 +200,7 @@ class Enderlights:
         Args:
             value (tuple): RGB value to set.
         """
-        self.set_cardinal(CardPoint.EAST, value)
+        self.set_cardinal(CardinalPoint.EAST, value)
 
     @property
     def south(self) -> np.ndarray:
@@ -200,7 +209,7 @@ class Enderlights:
         Returns:
             np.ndarray: Pixels of the south quarter.
         """
-        start, end = self.cardinal(CardPoint.SOUTH)
+        start, end = self.cardinal(CardinalPoint.SOUTH)
         return self[start : end + 1]
 
     @south.setter
@@ -210,7 +219,7 @@ class Enderlights:
         Args:
             value (tuple): RGB value to set.
         """
-        self.set_cardinal(CardPoint.SOUTH, value)
+        self.set_cardinal(CardinalPoint.SOUTH, value)
 
     @property
     def west(self) -> np.ndarray:
@@ -219,7 +228,7 @@ class Enderlights:
         Returns:
             np.ndarray: Pixels of the west quarter.
         """
-        start, end = self.cardinal(CardPoint.WEST)
+        start, end = self.cardinal(CardinalPoint.WEST)
         return self[start : end + 1]
 
     @west.setter
@@ -229,7 +238,7 @@ class Enderlights:
         Args:
             value (tuple): RGB value to set.
         """
-        self.set_cardinal(CardPoint.WEST, value)
+        self.set_cardinal(CardinalPoint.WEST, value)
 
     @property
     def mean(self) -> float:
