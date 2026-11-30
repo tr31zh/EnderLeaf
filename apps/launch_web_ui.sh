@@ -2,5 +2,5 @@
 
 cd /home/ender/code/EnderLeaf
 source .venv/bin/activate
-cd enderleaf
-flet run ws_ui.py
+cd ./apps
+flet run --web enderleaf_main.py

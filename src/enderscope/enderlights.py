@@ -1,6 +1,6 @@
 import serial
 
-from enderscope.serial import SerialDevice
+from src.enderscope.serial import SerialDevice
 
 class Enderlights(SerialDevice):
     """

@@ -19,7 +19,7 @@ except:
 
     import numpy as np
 
-from enderleaf.enums import CardPoint
+from src.enderleaf.enums import CardPoint
 
 
 @dataclass

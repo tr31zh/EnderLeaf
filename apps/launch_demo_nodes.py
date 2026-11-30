@@ -15,7 +15,7 @@ def start_test_nodes() -> list:
     """
     processes = []
     for port in PORTS:
-        p = subprocess.Popen([sys.executable, "ws_node.py", str(port)])
+        p = subprocess.Popen([sys.executable, "enderleaf_node.py", str(port)])
         processes.append(p)
     return processes
 

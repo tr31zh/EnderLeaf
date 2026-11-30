@@ -17,7 +17,7 @@ from serial.tools.list_ports import comports
 from IPython.display import Image
 import matplotlib.pyplot as plt
 
-from enderscope.bed import bed
+from src.enderscope.bed import bed
 
 
 class _VirtualPositionHistory:
@@ -713,7 +713,7 @@ class _VirtualMarlinDevice:
             if not raw:
                 continue
             try:
-                text = raw.decode("ascii", errors="replace")
+                text = raw.decode("utf-8", errors="replace")
             except Exception:
                 continue
             for out in self._proto.handle(text):
@@ -723,7 +723,8 @@ class _VirtualMarlinDevice:
 def list_ports():
     return comports()
 
-def default_printer_port(pattern:str="USB"):
+
+def default_printer_port(pattern: str = "USB"):
     ports = list_ports()
     for port in ports:
         if pattern in port.description:
@@ -895,13 +896,15 @@ class Stage(SerialDevice):
             except Exception:
                 pass
 
-    def write_code(self, code, check_ok=True, debug=False):
+    async def write_code(self, code, check_ok=True, debug=False, call_back=None):
         super().write_code(code)
         response = self.serial.readline().decode("utf-8")
         if check_ok:
             while not response.startswith("ok"):
                 if debug:
                     print(response.strip("\n"))
+                if call_back is not None:
+                    await call_back()
                 response = self.serial.readline().decode("utf-8")
         if debug:
             print(code)
@@ -917,16 +920,16 @@ class Stage(SerialDevice):
                 pass
         return response
 
-    def set_speed(self, speed, debug=False):
+    async def set_speed(self, speed, debug=False, call_back=None):
         """
         Sets the speed of the stage
         :param speed: speed in mm/min
         :return:
         """
         code = f"G0 F{speed}"
-        self.write_code(code, debug=debug)
+        await self.write_code(code, debug=debug, call_back=call_back)
 
-    def set_speed_limit(self, speed, axis="x", debug=False):
+    async def set_speed_limit(self, speed, axis="x", debug=False, call_back=None):
         """
         Sets the speed of the stage
 
@@ -934,11 +937,13 @@ class Stage(SerialDevice):
         :param str axis: axis to set speed for, one of 'x', 'y', 'z'
         :param bool debug: print the command to be sent
         """
-        self.write_code(
-            f'{G_CODES["set_speed_limit"]} {axis.upper()}{speed}', debug=debug
+        await self.write_code(
+            f'{G_CODES["set_speed_limit"]} {axis.upper()}{speed}',
+            debug=debug,
+            call_back=call_back,
         )
 
-    def move_absolute(self, x, y, z=None, debug=False):
+    async def move_absolute(self, x, y, z=None, debug=False, call_back=None):
         """
         Moves the stage to the given coordinates
         :param x:
@@ -946,30 +951,30 @@ class Stage(SerialDevice):
         :param z:
         :return:
         """
-        self.set_absolute()
+        await self.set_absolute()
         if z is None:
             code = f"G0 X {x} Y {y}"
         else:
             code = f"G0 X {x} Y {y} Z {z}"
-        self.write_code(code, debug=debug)
+        await self.write_code(code, debug=debug, call_back=call_back)
 
-    def move_position(self, p, debug=False):
+    async def move_position(self, p, debug=False, call_back=None):
         """
         Moves the stage to the given position
         :param p: position
         :return:
         """
         if p is not None:
-            self.set_absolute()
+            await self.set_absolute()
             if len(p) < 3:
                 x, y = p
                 code = f"G0 X {x} Y {y}"
             else:
                 x, y, z = p
                 code = f"G0 X {x} Y {y} Z {z}"
-            self.write_code(code, debug=debug)
+            await self.write_code(code, debug=debug, call_back=call_back)
 
-    def move_relative(self, x, y, z=None, debug=False):
+    async def move_relative(self, x, y, z=None, debug=False, call_back=None):
         """
         Moves the stage by given mm distance
         :param x:
@@ -977,41 +982,43 @@ class Stage(SerialDevice):
         :param z:
         :return:
         """
-        self.set_relative(debug=debug)
+        await self.set_relative(debug=debug)
         if z is None:
             code = f"G0 X {x} Y {y}"
         else:
             code = f"G0 X {x} Y {y} Z {z}"
         if debug:
             print(code)
-        self.write_code(code, debug=debug)
+        await self.write_code(code, debug=debug, call_back=call_back)
 
-    def move_towards(self, direction, distance, debug=False):
+    async def move_towards(self, direction, distance, debug=False, call_back=None):
         """
         Moves the stage in the given direction
         :param direction:
         :return:
         """
-        self.set_relative()
+        await self.set_relative()
         if direction.lower() in ("up", "down"):
             code = f"G0 {DIRECTION_PREFIXES[direction.lower()]}{distance}"
         else:
             code = f"G0 {DIRECTION_PREFIXES[direction.lower()]}{distance}"
-        self.write_code(code, debug=debug)
+        await self.write_code(code, debug=debug, call_back=call_back)
 
-    def move_axis(self, axis, distance, debug=False):
+    async def move_axis(self, axis, distance, debug=False, call_back=None):
         """
         Moves the stage along the given axis
         :param distance:
         :return:
         """
-        self.set_relative()
+        await self.set_relative()
         code = f"G0 {axis.upper()}{distance}"
-        self.write_code(code, debug=debug)
+        await self.write_code(code, debug=debug, call_back=call_back)
 
-    def get_position(self, dict=False, debug=False):
+    async def get_position(self, dict=False, debug=False, call_back=None):
         self.flush_serial_buffer()
-        response = self.write_code(G_CODES["current_position"], check_ok=False)
+        response = await self.write_code(
+            G_CODES["current_position"], check_ok=False, call_back=call_back
+        )
         if debug:
             print(response)
         ok = self.serial.readline()
@@ -1026,22 +1033,20 @@ class Stage(SerialDevice):
             positions = tuple([positions[field] for field in order])
         return positions
 
-    def home(self, debug=False):
-        self.write_code(G_CODES["homing"], debug=debug)
+    async def home(self, debug=False, call_back=None):
+        await self.write_code(G_CODES["homing"], debug=debug, call_back=call_back)
 
-    def safe_home(self, debug=False):
+    async def safe_home(self, debug=False, call_back=None):
         before = timer()
-        self.home(debug=debug)
+        await self.home(debug=debug, call_back=call_back)
         after = timer()
         return after - before > 2
 
-    def finish_moves(self, debug=False):
-        self.write_code(G_CODES["finish"], debug=debug)
+    async def finish_moves(self, debug=False, call_back=None):
+        await self.write_code(G_CODES["finish"], debug=debug, call_back=call_back)
 
-    def set_relative(self, debug=False):
-        self.write_code(G_CODES["relative"], debug=debug)
+    async def set_relative(self, debug=False, call_back=None):
+        await self.write_code(G_CODES["relative"], debug=debug, call_back=call_back)
 
-    def set_absolute(self, debug=False):
-        self.write_code(G_CODES["absolute"], debug=debug)
-
-
+    async def set_absolute(self, debug=False, call_back=None):
+        await self.write_code(G_CODES["absolute"], debug=debug, call_back=call_back)

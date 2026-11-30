@@ -13,8 +13,8 @@ from skimage import color
 from skimage.transform import hough_circle, hough_circle_peaks
 from skimage.feature import SIFT, match_descriptors
 
-from enderleaf.const import COLOR_SPACES
-from enderleaf.enums import ImageMergeMode
+from src.enderleaf.const import COLOR_SPACES
+from src.enderleaf.enums import ImageMergeMode
 
 
 @dataclass

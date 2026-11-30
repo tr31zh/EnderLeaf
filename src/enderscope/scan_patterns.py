@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle, Circle
 from matplotlib.figure import Figure
 
-from enderscope.bed import bed
+from src.enderscope.bed import bed
 
 
 def raster(cols=4, rows=3):

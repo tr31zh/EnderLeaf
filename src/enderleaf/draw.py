@@ -10,8 +10,8 @@ from matplotlib.patches import Circle
 import plotly.express as px
 import seaborn as sns
 
-from enderleaf.const import COLOR_SPACES, C_CBF_RED, C_CBF_GREEN, C_CBF_BLUE
-from enderleaf.image import get_channels
+from src.enderleaf.const import COLOR_SPACES, C_CBF_RED, C_CBF_GREEN, C_CBF_BLUE
+from src.enderleaf.image import get_channels
 
 
 def plot_image_to_ax(ax, image, title=None, fontsize=18):

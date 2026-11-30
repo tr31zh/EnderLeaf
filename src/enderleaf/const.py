@@ -102,13 +102,12 @@ FM_METHODS = [
 ]
 
 
-PT_ROOT = Path(__file__).parent.parent.resolve()
+PT_ROOT = Path(__file__).parent.parent.parent.resolve()
 PT_ADDONS = PT_ROOT.joinpath("addons")
 PT_CONF = PT_ADDONS.joinpath("conf")
 PT_ADDRESSES = PT_CONF.joinpath("addresses.json")
 
-PT_OUTPUT = PT_ROOT.joinpath("output")
-
-PT_IMAGES = PT_ROOT.joinpath("images")
-PT_IMAGES_RECEIVED = PT_IMAGES.joinpath("received")
-PT_IMAGES_VALIDATED = PT_IMAGES.joinpath("validated")
+PT_DATA = PT_ROOT.joinpath("data")
+PT_NODE_OUTPUT = PT_DATA.joinpath("node_output")
+PT_IMAGES_RECEIVED = PT_DATA.joinpath("received")
+PT_IMAGES_VALIDATED = PT_DATA.joinpath("validated")

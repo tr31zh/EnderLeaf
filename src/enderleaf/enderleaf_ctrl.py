@@ -26,24 +26,24 @@ try:
 except:
     # Fallback to dummy camera if picamera2 is not available (e.g. on non-Pi systems)
     import random
-    from enderleaf.dummy_camera import Picamera2, JpegEncoder, FileOutput
+    from src.enderleaf.dummy_camera import Picamera2, JpegEncoder, FileOutput
 
     simulate_camera = True
 else:
     simulate_camera = False
 
-from enderscope.scan_patterns import (
+from src.enderscope.scan_patterns import (
     snake,
     get_extremes,
     plot_path_status,
     plot_discs_status,
 )
-from enderscope.bed import bed
-from enderscope.async_serial import list_ports, Stage
-from enderscope.enderlights_pi import Enderlights, default_leds
+from src.enderscope.bed import bed
+from src.enderscope.async_serial import list_ports, Stage
+from src.enderscope.enderlights_pi import Enderlights, default_leds
 
-from enderleaf.const import FM_BREN, PRECISE_TIME_FORMAT, MIN_HD_SPACE, PT_OUTPUT
-from enderleaf.enums import (
+from src.enderleaf.const import FM_BREN, PRECISE_TIME_FORMAT, MIN_HD_SPACE, PT_NODE_OUTPUT
+from src.enderleaf.enums import (
     CameraState,
     CropMode,
     CardPoint,
@@ -54,16 +54,16 @@ from enderleaf.enums import (
     LIGHTS_CONF,
     LEN_LIGHTS_CONF,
 )
-from enderleaf.socket_message import SocketMessage
-from enderleaf.focus_metrics import compute_focus_metric
-from enderleaf.tools import (
+from src.enderleaf.socket_message import SocketMessage
+from src.enderleaf.focus_metrics import compute_focus_metric
+from src.enderleaf.tools import (
     ensure_folder,
     format_datetime,
     write_dataframe,
     format_time,
     get_available_hd,
 )
-from enderleaf.image import (
+from src.enderleaf.image import (
     crop_image,
     Rectangle,
     get_circles,
@@ -71,8 +71,8 @@ from enderleaf.image import (
     ImageMergeMode,
     encode_image,
 )
-from enderleaf.qr_reader import get_qr_data, check_qr_code, empty_qr
-from enderleaf.draw import draw_circles, plot_focus_plt
+from src.enderleaf.qr_reader import get_qr_data, check_qr_code, empty_qr
+from src.enderleaf.draw import draw_circles, plot_focus_plt
 
 logger = logger = logging.getLogger(__name__)
 
@@ -1627,8 +1627,8 @@ class EnderLeafController(object):
             return False
         df = pd.DataFrame()
 
-        fld_images = PT_OUTPUT.joinpath("images", exp, inoc)
-        fld_data = PT_OUTPUT.joinpath("job_data", exp, inoc)
+        fld_images = PT_NODE_OUTPUT.joinpath("images", exp, inoc)
+        fld_data = PT_NODE_OUTPUT.joinpath("job_data", exp, inoc)
         ensure_folder(fld_images)
         ensure_folder(fld_data)
         start_ts = format_datetime(dt.now())

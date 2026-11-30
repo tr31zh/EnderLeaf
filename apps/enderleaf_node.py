@@ -10,10 +10,10 @@ import signal
 sys.path.append(str(Path(__file__).parent.parent))
 os.chdir(str(Path(__file__).parent.parent))
 
-from enderleaf.enums import ControllerCommands, MsgType, LogLevel, LaunchOptons
-from enderleaf.socket_message import SocketMessage, result_message
-from enderleaf.enderleaf_ctrl import EnderLeafController, ELStatus
-from enderscope.serial import default_printer_port
+from src.enderleaf.enums import ControllerCommands, MsgType, LogLevel, LaunchOptons
+from src.enderleaf.socket_message import SocketMessage, result_message
+from src.enderleaf.enderleaf_ctrl import EnderLeafController, ELStatus
+from src.enderscope.serial import default_printer_port
 
 controller = EnderLeafController()
 

@@ -25,16 +25,17 @@ import flet as ft
 import flet_datatable2 as fdt
 import flet_spinkit as spins
 
-ROOT_FOLDER = Path(__file__).parent.parent
+APPS_FOLDER = Path(__file__).parent
+ROOT_FOLDER = APPS_FOLDER.parent
 sys.path.append(str(ROOT_FOLDER))
 os.chdir(str(ROOT_FOLDER))
 
-from enderleaf.const import (
+from src.enderleaf.const import (
     DEFAULT_DATETIME_FORMAT,
     PT_IMAGES_RECEIVED,
     PT_IMAGES_VALIDATED,
 )
-from enderleaf.enums import (
+from src.enderleaf.enums import (
     MsgType,
     LogLevel,
     ControllerCommands,
@@ -42,8 +43,8 @@ from enderleaf.enums import (
     LaunchOptons,
     FileTransferStatus,
 )
-from enderleaf.socket_message import SocketMessage
-from enderleaf.tools import (
+from src.enderleaf.socket_message import SocketMessage
+from src.enderleaf.tools import (
     build_color_steps,
     ensure_folder,
     list_remote_files,
@@ -67,7 +68,7 @@ except:
     addresses = {}
 
 
-LOCAL_CLIENTS = False
+LOCAL_CLIENTS = True
 if LOCAL_CLIENTS is True or not addresses:
     # Local/development mode: spawn a fixed number of nodes on sequential
     # localhost ports and treat this client as the main (coordinating) node.
@@ -252,9 +253,9 @@ def log(level, message: str, node_address: str | None = None):
     log_view.update()
 
 
-ensure_folder(ROOT_FOLDER.joinpath("logs"))
+ensure_folder(APPS_FOLDER.joinpath("logs"))
 log_file_handler = logging.FileHandler(
-    ROOT_FOLDER.joinpath(
+    APPS_FOLDER.joinpath(
         "logs", f"enderleaf_{dt.now().strftime('%Y_%m_%d_%H%M%S')}.log"
     ),
     mode="a",

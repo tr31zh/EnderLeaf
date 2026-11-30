@@ -229,3 +229,5 @@ qr_images
 *.tar
 .$*
 addons/conf/addresses.json
+**.flet
+**logs

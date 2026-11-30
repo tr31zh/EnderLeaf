@@ -11,7 +11,7 @@ import paramiko
 
 import pandas as pd
 
-from enderleaf.const import TIME_FORMAT
+from src.enderleaf.const import TIME_FORMAT
 
 
 def format_time(seconds) -> str:
@@ -260,7 +260,7 @@ def validate_file_content(path: Path | str):
         read_dataframe(path)
     elif suffix in (".png", ".jpg", ".jpeg", ".tif", ".tiff"):
         # Imported lazily to avoid a tools -> image import cycle at module load.
-        from enderleaf.image import load_image
+        from src.enderleaf.image import load_image
 
         image = load_image(path)
         # A failed decode returns None rather than raising, so treat None as a
