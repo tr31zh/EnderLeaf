@@ -231,4 +231,5 @@ qr_images
 addons/conf/addresses.json
 **.flet
 **logs
-**./data
+data/
+checkpoints/
