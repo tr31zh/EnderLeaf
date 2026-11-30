@@ -37,6 +37,28 @@ IMAGENET_STD = np.array([0.229, 0.224, 0.225])
 
 TIME_FORMAT = "%Y%m%d%H%M%S"
 
+# Standard colors
+C_BLACK = (0, 0, 0)
+C_BLUE = (255, 0, 0)[::-1]
+C_BLUE_VIOLET = (226, 43, 138)[::-1]
+C_CABIN_BLUE = (209, 133, 67)[::-1]
+C_CYAN = (255, 255, 0)[::-1]
+C_DIM_GRAY = (105, 105, 105)[::-1]
+C_FUCHSIA = (255, 0, 255)[::-1]
+C_GREEN = (0, 128, 0)[::-1]
+C_LIGHT_STEEL_BLUE = (222, 196, 176)[::-1]
+C_LIME = (0, 255, 0)[::-1]
+C_MAROON = (0, 0, 128)[::-1]
+C_ORANGE = (80, 127, 255)[::-1]
+C_PURPLE = (128, 0, 128)[::-1]
+C_RED = (0, 0, 255)[::-1]
+C_SILVER = (192, 192, 192)[::-1]
+C_TEAL = (128, 128, 0)[::-1]
+C_YELLOW = (0, 255, 255)[::-1]
+C_WHITE = (255, 255, 255)
+C_BROWN = (42, 42, 165)[::-1]
+C_SIENNA = (45, 82, 160)[::-1]
+
 # Colorblind safe colors
 C_CBF_GREEN = (115, 158, 0)[::-1]
 C_CBF_RED = (0, 94, 213)[::-1]

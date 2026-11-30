@@ -11,12 +11,7 @@ from matplotlib.figure import Figure
 
 import panel as pn
 
-from src.consts import (
-    PT_DI_SEGMENTED,
-    PT_DI_CROPPED,
-    COLOR_SPACES,
-    TIME_FORMAT
-)
+from src.consts import PT_DI_SEGMENTED, PT_DI_CROPPED, COLOR_SPACES, TIME_FORMAT
 from src.enums import ImageMergeMethod
 from src.image import (
     load_row,
@@ -27,11 +22,12 @@ from src.image import (
     merge_images_channels,
     get_circles,
     prepare_analysis,
+    filter_contours
 )
 from src.file_utils import ensure_folder, write_dataframe, read_dataframe
 from src.file_utils import read_dataframe
 from src.exp_data_tools import fix_indexing
-from src.segment_leaf_disc import get_predictor, filter_contours, predict_mask
+from src.segment_leaf_disc import get_predictor, predict_mask
 
 
 def is_file_ok(path_to_images, file_name):
@@ -338,6 +334,17 @@ def get_plates(df, exp, inoc, date):
     )
 
 
+def draw_circles(image, circles, thickness=12):
+    out = image.copy()
+    for _, cx, cy, r in circles["accepted"]:
+        out = cv2.circle(out, (cx, cy), r, (0, 0, 0), thickness=thickness)
+    for _, cx, cy, r in circles["discarded_position"]:
+        out = cv2.circle(out, (cx, cy), r, (255, 0, 0), thickness=thickness // 2)
+    for accu, cx, cy, r in circles["discarded_accu"]:
+        _ = cv2.circle(out, (cx, cy), r, (255, 0, 255), thickness=thickness // 2)
+    return out
+
+
 def get_leaf_disc_reviewer(
     df: pd.DataFrame,
     fix_index: bool = True,
@@ -395,16 +402,6 @@ def get_leaf_disc_reviewer(
     tb_cycle = pn.pane.DataFrame(sizing_mode="scale_width")
     tb_circles = pn.pane.DataFrame()
     img_cycle_id = pn.GridBox(ncols=4)
-
-    def draw_circles(image, circles, thickness=12):
-        out = image.copy()
-        for _, cx, cy, r in circles["accepted"]:
-            out = cv2.circle(out, (cx, cy), r, (0, 0, 0), thickness=thickness)
-        for _, cx, cy, r in circles["discarded_position"]:
-            out = cv2.circle(out, (cx, cy), r, (255, 0, 0), thickness=thickness // 2)
-        for accu, cx, cy, r in circles["discarded_accu"]:
-            _ = cv2.circle(out, (cx, cy), r, (255, 0, 255), thickness=thickness // 2)
-        return out
 
     @pn.depends(sel_color_space.param.value, watch=True)
     def on_color_space_changed(cs):

@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Literal
 from collections import defaultdict
 from typing import Any
+import math
 
 from tqdm import tqdm
 from joblib import delayed, Parallel
@@ -27,7 +28,8 @@ from src.consts import (
     C_BLACK,
 )
 from src.enums import ImageMergeMode, MorphOp
-from src.tools import Rectangle
+from src.file_utils import row_to_path
+from src.tools import Rectangle, Circle
 
 
 def load_image(image_path: Path | str, rgb: bool = True) -> np.ndarray:
@@ -53,15 +55,12 @@ def to_mask(image: np.ndarray, mask_type: str | bool) -> np.ndarray:
 
 def load_row(
     row,
-    root: str = PT_DI_SEGMENTED,
+    root: Path = PT_DI_SEGMENTED,
     annotation: list | None = None,
     font_scale: float = 1,
     colour: tuple = (255, 255, 255),
 ):
-    exp = row.exp if "exp" in row else row.experiment
-    image = load_image(
-        root.joinpath(exp, f"I{row.inoc}").joinpath(row.file_name).with_suffix(".png")
-    )
+    image = load_image(row_to_path(row, root_path=root))
     if annotation is not None:
         cv2.putText(
             image,
@@ -102,6 +101,15 @@ def to_cv(image, size: tuple = None):
 
 def to_uint8(image: np.ndarray) -> np.ndarray:
     return cv2.normalize(image, None, 255, 0, cv2.NORM_MINMAX, cv2.CV_8U)
+
+
+def resize(image: np.ndarray, width: int, height: int) -> np.ndarray:
+    return cv2.resize(image, (width, height))
+
+
+def match_size(image: np.ndarray, dst_size_image: np.ndarray) -> np.ndarray:
+    height, width = dst_size_image.shape[:2]
+    return resize(image=image, width=width, height=height)
 
 
 def crop_image(image, crop_data: Rectangle = Rectangle()):
@@ -515,7 +523,7 @@ def concat_tile_resize(
     interpolation=cv2.INTER_CUBIC,
     width: int | None = None,
     height: int | None = None,
-    row_count:int|None=None,
+    row_count: int | None = None,
 ) -> np.ndarray:
     """Builds mosaic image from list of images
 
@@ -535,6 +543,90 @@ def concat_tile_resize(
         for im_list_h in im_list_2d
     ]
     return vconcat_resize_min(im_list_v, interpolation=interpolation, width=width)
+
+
+def get_external_contours(mask: np.ndarray) -> list:
+    """Get the mask's exterior contours
+
+    Args:
+        mask (np.ndarray): Source mask
+
+    Returns:
+        list: List of external contours
+    """
+    external_contours = []
+    contours, hierarchies = cv2.findContours(
+        mask, mode=cv2.RETR_TREE, method=cv2.CHAIN_APPROX_NONE
+    )
+    if len(contours) == 0:
+        return []
+    for cnt, hierarchy in zip(contours, hierarchies[0]):
+        if hierarchy[-1] == -1:
+            external_contours.append(cnt)
+    if len(external_contours) == 0:
+        return []
+    external_contours.sort(key=lambda x: cv2.contourArea(x, oriented=False))
+    return external_contours
+
+
+def get_distance_data(hull, origin, max_dist):
+    """
+    Calculates distances from origin to contour barycenter,
+    also returns surface data
+    :param hull:
+    :param origin:
+    :param max_dist:
+    :return: dict
+    """
+    m = cv2.moments(hull)
+    if m["m00"] != 0:
+        cx_ = int(m["m10"] / m["m00"])
+        cy_ = int(m["m01"] / m["m00"])
+        dist_ = math.sqrt(math.pow(cx_ - origin.x, 2) + math.pow(cy_ - origin.y, 2))
+        dist_scaled_inverted = 1 - dist_ / max_dist
+        res_ = dict(
+            dist=dist_,
+            cx=cx_,
+            cy=cy_,
+            dist_scaled_inverted=dist_scaled_inverted,
+            area=cv2.contourArea(hull),
+            scaled_area=cv2.contourArea(hull) * math.pow(dist_scaled_inverted, 2),
+        )
+    else:
+        res_ = dict(
+            dist=0,
+            cx=0,
+            cy=0,
+            dist_scaled_inverted=0,
+            area=0,
+            scaled_area=0,
+        )
+    return res_
+
+
+def filter_contours(mask) -> dict:
+    contours = get_external_contours(mask)
+
+    if len(contours) == 0:
+        return np.zeros_like(mask)
+    elif len(contours) == 1:
+        return mask
+    else:
+        # Find the largest contour closer to the center of the image
+        root_contour = contours[0]
+        h, w = mask.shape
+        roi_root = Circle(w // 2, h // 2, max(h, w) // 2)
+        dist_max = roi_root.r
+
+        max_area = 0
+        for contour in contours:
+            morph_dict = get_distance_data(contour, roi_root, dist_max)
+
+            if morph_dict["scaled_area"] > max_area:
+                max_area = morph_dict["scaled_area"]
+                root_contour = contour
+
+        return cv2.drawContours(np.zeros_like(mask), [root_contour], 0, 255, -1)
 
 
 def get_masked_glcm_data(
@@ -664,7 +756,7 @@ def prepare_analysis(mask: Any):
     return object_composition(mask, id_objects, obj_hierarchy)
 
 
-def get_morph_data(mask) -> dict:
+def get_morph_data(image, mask) -> dict:
     """Extracts morphology data from the masked image
         - Area
         - Bounding rectangle area
@@ -686,20 +778,35 @@ def get_morph_data(mask) -> dict:
     obj, mask = prepare_analysis(mask)
     hull = cv2.convexHull(obj)
     area = cv2.contourArea(obj)
+
     *_, w, h = cv2.boundingRect(obj)
     new_data["morph_area"] = area
     new_data["morph_bounding_rect_area"] = w * h
     new_data["morph_extent"] = float(area) / w * h
     new_data["morph_perimeter"] = cv2.arcLength(obj, True)
+
     hull_area = cv2.contourArea(hull)
     new_data["morph_hull_area"] = hull_area
     new_data["morph_solidity"] = area / hull_area
+
     (cx, cy), radius = cv2.minEnclosingCircle(obj)
     new_data["morph_mec_radius"] = radius
     new_data["morph_mec_ratio"] = (
         cv2.circle(np.zeros_like(mask), (int(cx), int(cy)), int(radius), 1, -1).sum()
         / area
     )
+    circle_image = Circle(cx, cy, radius).draw(np.zeros_like(mask), 255, -1)
+    mask[mask != 0] = 1
+    mask = mask.astype(bool)
+    circle_image[circle_image != 0] = 1
+    circle_image = circle_image.astype(bool)
+    overlap = mask * circle_image  # Logical AND
+    union = mask + circle_image  # Logical OR
+    new_data["morph_iou"] = overlap.sum() / float(union.sum())
+    new_data["morph_mec_ratio_solidity"] = (
+        new_data["morph_mec_ratio"] - new_data["morph_solidity"]
+    )
+
     return new_data
 
 
@@ -714,6 +821,8 @@ def get_image_data(
     row: pd.Series,
     distances: list = [["d1", 0, 1], ["d10", 1, 10]],
     angles: list = [["a0", 0, 0], ["api4", 1, np.pi / 4]],
+    root_path: Path = PT_DI_SEGMENTED,
+    flat_tree: bool = False,
 ) -> dict:
     """Get morphological, color, and GLCM data for the image in the selected row
 
@@ -729,15 +838,19 @@ def get_image_data(
         dict: Image data
     """
     try:
-        image = load_image(
-            PT_DI_SEGMENTED.joinpath(row.exp, f"I{row.inoc}")
-            .joinpath(row.file_name)
-            .with_suffix(".png")
+        image = (
+            load_image(root_path.joinpath(row.file_name).with_suffix(".png"))
+            if flat_tree
+            else load_image(
+                root_path.joinpath(row.exp, f"I{row.inoc}")
+                .joinpath(row.file_name)
+                .with_suffix(".png")
+            )
         )
         mask = get_mask(image)
         result = (
             {"file_name": row.file_name}
-            | get_morph_data(mask=mask)
+            | get_morph_data(image=image, mask=mask)
             | get_masked_color_data(image=image, mask=mask)
             | get_masked_glcm_data(
                 image=image, mask=mask, distances=distances, angles=angles
@@ -756,6 +869,9 @@ def embed_image_data(
     angles: list = [["a0", 0, 0], ["api4", 1, np.pi / 4]],
     n_jobs: int = 10,
     parallelize: bool = True,
+    root_path: Path = PT_DI_SEGMENTED,
+    flat_tree: bool = False,
+    progress_func=None,
 ) -> pd.DataFrame:
     """Extract image data from masked images in dataframe
 
@@ -771,16 +887,25 @@ def embed_image_data(
     """
     if parallelize is True:
         data = Parallel(n_jobs=n_jobs)(
-            delayed(get_image_data)(row, distances, angles)
+            delayed(get_image_data)(row, distances, angles, root_path, flat_tree)
             for row in tqdm([r[1] for r in df.iterrows()], desc="Extracting image data")
         )
     else:
-        data = [
-            get_image_data(row=row, distances=distances, angles=angles)
-            for row in tqdm([r[1] for r in df.iterrows()], desc="Extracting image data")
-        ]
+        data = []
+        for i, row in df.reset_index(drop=True).iterrows():
+            if progress_func is not None:
+                progress_func(i, len(df))
+            data.append(
+                get_image_data(
+                    row=row,
+                    distances=distances,
+                    angles=angles,
+                    root_path=root_path,
+                    flat_tree=flat_tree,
+                )
+            )
     image_data = defaultdict(list)
-    for item in tqdm(data, desc="Creating dataframe"):
+    for item in data:
         if not item:
             continue
         for key, value in item.items():
@@ -879,6 +1004,8 @@ class Morphologer:
                     op = cv2.MORPH_OPEN
                 case MorphOp.CLOSE:
                     op = cv2.MORPH_CLOSE
+                case MorphOp.NONE:
+                    return mask
                 case _:
                     raise NotImplementedError(f"Unknown operator: {self.op}")
 

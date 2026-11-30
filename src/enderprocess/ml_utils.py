@@ -198,11 +198,11 @@ class MaskedAugmentations:
 
 class MaeDataset(Dataset):
     def __init__(
-        self, data: pd.DataFrame, image_type: str = PT_DI_SEGMENTED, transform=None
+        self, data: pd.DataFrame, root_path: str = PT_DI_SEGMENTED, transform=None
     ):
         self.transform = transform
         self.data = data
-        self.image_type = image_type
+        self.root_path = root_path
 
     def __len__(self):
         return len(self.data)
@@ -214,7 +214,7 @@ class MaeDataset(Dataset):
         return image
 
     def open_image(self, idx):
-        return load_row(row=self.data.iloc[idx], root=self.image_type)
+        return load_row(row=self.data.iloc[idx], root=self.root_path)
 
 
 # DEFAULT_COL_FILTERS = ["morph_", "cl_", "glcm_"]

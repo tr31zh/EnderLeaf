@@ -1,4 +1,5 @@
 from enum import Enum
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -550,3 +551,13 @@ class TrainMode(Enum):
                 return "HAIR"
             case _:
                 raise NotImplementedError("Unknown mode {self}")
+
+
+class ExpDataPath(Enum):
+    IMAGES = "images"
+    METADATA = "metadata"
+    IMAGE_DATA = "image_data"
+    PREDICTED_DATA = "predicted_data"
+
+    def folder_path(self, root_path: Path, exp_name: str) -> Path:
+        return root_path.joinpath(exp_name).joinpath(self.value)

@@ -40,14 +40,14 @@ class OivDataset(Dataset):
         image_size=224,
         predicted_vars: list = [PredictedVariable.OIV],
         prediction_mode: PredictionMode = PredictionMode.REGRESSION,
-        image_type: str = PT_DI_SEGMENTED,
+        root_path: str | None = PT_DI_SEGMENTED,
     ):
         self.transform = MaskedAugmentations(
-            kinds=aug_kinds, size=image_size, use_mask=image_type == PT_DI_SEGMENTED
+            kinds=aug_kinds, size=image_size, use_mask=root_path == PT_DI_SEGMENTED
         )
 
         self.data = data.copy()
-        self.image_type = image_type
+        self.root_path = root_path
         self.predicted_vars = predicted_vars
         self.prediction_mode = prediction_mode
         for var in predicted_vars:
@@ -89,9 +89,13 @@ class OivDataset(Dataset):
 
     def open_image(self, idx):
         return (
-            load_row(row=self.data.iloc[idx], root=self.image_type)
-            if isinstance(self.data, pd.DataFrame)
-            else load_image(image_path=self.data[idx])
+            load_image(image_path=self.data.iloc[idx].image_path)
+            if "image_path" in self.data
+            else (
+                load_row(row=self.data.iloc[idx], root=self.root_path)
+                if isinstance(self.data, pd.DataFrame)
+                else load_image(image_path=self.data[idx])
+            )
         )
 
     def get_data(self, idx, as_dict: bool = True):
@@ -172,7 +176,14 @@ class OivModel(nn.Module):
         x = self.mlp(x)
         return x
 
-    def embed_data(self, data: pd.DataFrame, device: str):
+    def embed_data(
+        self,
+        data: pd.DataFrame,
+        device: str,
+        root_path=PT_DI_SEGMENTED,
+        predicted_vars: list = [PredictedVariable.OIV],
+        progress_func=None,
+    ):
         self.eval()
         self.to(device)
 
@@ -180,10 +191,14 @@ class OivModel(nn.Module):
             data=data,
             aug_kinds=[AugKind.RESIZE, AugKind.NORMALIZE, AugKind.TO_TENSOR],
             image_size=self.image_size,
+            root_path=root_path,
+            predicted_vars=predicted_vars,
         )
         ret = pd.DataFrame()
 
-        for i in tqdm(range(len(dataset))):
+        for i in range(len(dataset)):
+            if progress_func is not None:
+                progress_func(i, len(dataset))
             emmbedding = (
                 self.embed(dataset[i]["image"].unsqueeze(0).to(device))
                 .squeeze(0)
@@ -196,7 +211,7 @@ class OivModel(nn.Module):
                     ret,
                     pd.DataFrame(
                         data=dataset.get_data(idx=i, as_dict=True)
-                        | {f"Dim {i}": [enc] for i, enc in enumerate(emmbedding)}
+                        | {f"ESD{i+1}": [enc] for i, enc in enumerate(emmbedding)}
                     ),
                 ]
             )
@@ -209,21 +224,25 @@ class OivModel(nn.Module):
         device: str,
         batch_size: int = 32,
         predicted_vars: list = [PredictedVariable.OIV],
+        root_path=PT_DI_SEGMENTED,
+        progress_func=None,
     ):
         predictions = []
         self.eval()
-        for batch in tqdm(
-            DataLoader(
-                dataset=OivDataset(
-                    data=data,
-                    aug_kinds=[AugKind.RESIZE, AugKind.NORMALIZE, AugKind.TO_TENSOR],
-                    predicted_vars=predicted_vars,
-                    image_size=self.image_size,
-                    prediction_mode=self.prediction_mode,
-                ),
-                batch_size=batch_size,
-            )
-        ):
+        data_loader = DataLoader(
+            dataset=OivDataset(
+                data=data,
+                aug_kinds=[AugKind.RESIZE, AugKind.NORMALIZE, AugKind.TO_TENSOR],
+                predicted_vars=predicted_vars,
+                image_size=self.image_size,
+                prediction_mode=self.prediction_mode,
+                root_path=root_path,
+            ),
+            batch_size=batch_size,
+        )
+        for i, batch in enumerate(data_loader):
+            if progress_func is not None:
+                progress_func(i, len(data_loader))
             predictions.append(self.predict(batch["image"].to(device)))
         predictions = np.concat(predictions, axis=1)
         return data.assign(
@@ -243,7 +262,6 @@ class OivModel(nn.Module):
                 raise NotImplementedError(
                     f"Unknown prediction mode: {self.prediction_mode}"
                 )
-        print("Predict", flush=True)
         return np.asarray(
             [
                 var.transform(

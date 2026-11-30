@@ -45,3 +45,13 @@ def write_dataframe(df: pd.DataFrame, path: Path, sep: str = ";") -> pd.DataFram
     ensure_folder(path.parent)
     df.to_csv(path_or_buf=path, sep=sep, index=False)
     return df
+
+
+def row_to_path(row: pd.Series, root_path: Path) -> Path:
+    exp = row.exp if "exp" in row else row.experiment
+    inoc = (
+        row.inoc
+        if isinstance(row.inoc, str) and row.inoc.startswith("I")
+        else f"I{row.inoc}"
+    )
+    return root_path.joinpath(exp, inoc).joinpath(row.file_name).with_suffix(".png")

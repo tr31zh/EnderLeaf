@@ -29,6 +29,7 @@ from src.image import (
     to_mask,
     concat_tile_resize,
     to_uint8,
+    match_size,
 )
 
 
@@ -61,7 +62,7 @@ class SegmentationEvaluator:
         Returns:
             dict: Evaluated losses
         """
-        pred_mask = self.model.predict(image, mask_mode="binary")
+        pred_mask = self.model.predict(image, binary_mode=True)
         gt_mask = load_image(mask, is_mask="binary") if isinstance(mask, Path) else mask
         if self.transform is not None:
             gt_mask = self.transform(image=gt_mask)["image"]
@@ -304,12 +305,14 @@ class DiscSegmenterNet(nn.Module):
             torch.from_numpy(self.logits(image=image, device=device))
         ).numpy()
 
-    def predict(self, image, mask_mode="binary", device=None):
-        return np.where(
+    def predict(self, image, binary_mode=True, device=None):
+        result = np.where(
             self.probabilities(image=image, device=device) <= self.threshold,
             0,
-            1 if mask_mode == "binary" else 255,
-        ).astype(int)
+            1 if binary_mode else 255,
+        )
+        result = match_size(result.astype(np.uint8), image)
+        return result.astype(int) if binary_mode else result
 
     def draw_image(self, image: Path | np.ndarray, kind: str) -> np.ndarray | None:
         """Draws requested image
