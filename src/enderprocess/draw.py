@@ -10,7 +10,7 @@ import plotly.express as px
 
 import torch
 
-from src.consts import (
+from src.enderprocess.consts import (
     COLOR_SPACES,
     C_CBF_RED,
     C_CBF_GREEN,
@@ -18,7 +18,7 @@ from src.consts import (
     IMAGENET_MEAN,
     IMAGENET_STD,
 )
-from src.image import get_channels
+from src.enderprocess.image import get_channels
 
 
 def update_axis(

@@ -13,8 +13,8 @@ import timm
 
 from coral_pytorch.dataset import corn_label_from_logits
 
-from src.consts import PT_DI_SEGMENTED
-from src.enums import (
+from src.enderprocess.consts import PT_DI_SEGMENTED
+from src.enderprocess.enums import (
     PredictionMode,
     ModelBackbone,
     AugKind,
@@ -22,8 +22,8 @@ from src.enums import (
     get_dst_mode,
     VarMode,
 )
-from src.image import load_row, load_image
-from src.ml_utils import MaskedAugmentations
+from src.enderprocess.image import load_row, load_image
+from src.enderprocess.ml_utils import MaskedAugmentations
 
 torch.set_float32_matmul_precision("high")
 

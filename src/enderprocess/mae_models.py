@@ -16,7 +16,7 @@ import torch.nn as nn
 
 from timm.models.vision_transformer import PatchEmbed, Block
 
-from src.pos_embed import get_2d_sincos_pos_embed
+from src.enderprocess.pos_embed import get_2d_sincos_pos_embed
 
 class MaeMSELoss(nn.Module):
     def __init__(self):

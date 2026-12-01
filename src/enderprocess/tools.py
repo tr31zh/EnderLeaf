@@ -7,8 +7,8 @@ from datetime import datetime as dt
 from rich.pretty import pprint
 import cv2
 
-from src.consts import TIME_FORMAT
-from src.enums import LogPrintMode
+from src.enderprocess.consts import TIME_FORMAT
+from src.enderprocess.enums import LogPrintMode
 
 
 def lcl_print(out_str: str, log_print_mode:LogPrintMode= LogPrintMode.LOG):

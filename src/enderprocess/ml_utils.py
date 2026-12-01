@@ -29,9 +29,9 @@ from torch.utils.data import Dataset
 import albumentations as A
 from albumentations.pytorch import ToTensorV2
 
-from src.consts import PT_DI_SEGMENTED, IMAGENET_MEAN, IMAGENET_STD
-from src.enums import AugKind, PredictedVariable, VarMode
-from src.image import load_row
+from src.enderprocess.consts import PT_DI_SEGMENTED, IMAGENET_MEAN, IMAGENET_STD
+from src.enderprocess.enums import AugKind, PredictedVariable, VarMode
+from src.enderprocess.image import load_row
 
 
 class RMSE(nn.Module):

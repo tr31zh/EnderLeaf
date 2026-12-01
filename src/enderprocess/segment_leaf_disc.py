@@ -8,10 +8,10 @@ from matplotlib.figure import Figure
 
 from segment_anything import sam_model_registry, SamPredictor
 
-from src.consts import PT_CHECKPOINTS
-from src.ml_utils import get_device
-from src.tools import Circle
-from src.image import draw_mask, draw_seeds
+from src.enderprocess.consts import PT_CHECKPOINTS
+from src.enderprocess.ml_utils import get_device
+from src.enderprocess.tools import Circle
+from src.enderprocess.image import draw_mask, draw_seeds
 
 
 def get_predictor():

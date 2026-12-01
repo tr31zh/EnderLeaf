@@ -19,7 +19,7 @@ from skimage import color
 from skimage.transform import hough_circle, hough_circle_peaks
 import skimage.feature as feature
 
-from src.consts import (
+from src.enderprocess.consts import (
     PT_DI_SEGMENTED,
     COLOR_SPACES,
     C_CBF_RED,
@@ -27,9 +27,9 @@ from src.consts import (
     C_CBF_BLUE,
     C_BLACK,
 )
-from src.enums import ImageMergeMode, MorphOp
-from src.file_utils import row_to_path
-from src.tools import Rectangle, Circle
+from src.enderprocess.enums import ImageMergeMode, MorphOp
+from src.enderprocess.file_utils import row_to_path
+from src.enderprocess.tools import Rectangle, Circle
 
 
 def load_image(image_path: Path | str, rgb: bool = True) -> np.ndarray:

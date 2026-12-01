@@ -11,9 +11,9 @@ from matplotlib.figure import Figure
 
 import panel as pn
 
-from src.consts import PT_DI_SEGMENTED, PT_DI_CROPPED, COLOR_SPACES, TIME_FORMAT
-from src.enums import ImageMergeMethod
-from src.image import (
+from src.enderprocess.consts import PT_DI_SEGMENTED, PT_DI_CROPPED, COLOR_SPACES, TIME_FORMAT
+from src.enderprocess.enums import ImageMergeMethod
+from src.enderprocess.image import (
     load_row,
     load_image,
     crop_image,
@@ -24,10 +24,10 @@ from src.image import (
     prepare_analysis,
     filter_contours
 )
-from src.file_utils import ensure_folder, write_dataframe, read_dataframe
-from src.file_utils import read_dataframe
-from src.exp_data_tools import fix_indexing
-from src.segment_leaf_disc import get_predictor, predict_mask
+from src.enderprocess.file_utils import ensure_folder, write_dataframe, read_dataframe
+from src.enderprocess.file_utils import read_dataframe
+from src.enderprocess.exp_data_tools import fix_indexing
+from src.enderprocess.segment_leaf_disc import get_predictor, predict_mask
 
 
 def is_file_ok(path_to_images, file_name):

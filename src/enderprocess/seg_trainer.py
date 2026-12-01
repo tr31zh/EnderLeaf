@@ -28,12 +28,12 @@ from mlflow.models import infer_signature
 from mlflow.pytorch import log_model
 from mlflow.entities import RunStatus
 
-from src.consts import PT_TMP_CHK_IGNITE
-from src.enums import AugKind, LogPrintMode
-from src.ml_utils import get_augmentations, get_device
-from src.file_utils import write_dataframe
-from src.tools import lcl_print
-from src.seg_models import (
+from src.enderprocess.consts import PT_TMP_CHK_IGNITE
+from src.enderprocess.enums import AugKind, LogPrintMode
+from src.enderprocess.ml_utils import get_augmentations, get_device
+from src.enderprocess.file_utils import write_dataframe
+from src.enderprocess.tools import lcl_print
+from src.enderprocess.seg_models import (
     DiscSegmenterNet,
     DiscSegmentationDataset,
     SegmentationEvaluator,

@@ -6,10 +6,10 @@ from tqdm import tqdm
 import numpy as np
 import pandas as pd
 
-from src.consts import ODD_NUMBERS, NEEDED_COLUMNS, RENAMED_COLUMNS, METABOLITES_SHORT
-from src.enums import MonotonicDirection
-from src.file_utils import read_dataframe, write_dataframe
-from src.draw import plot_rejected_hist
+from src.enderprocess.consts import ODD_NUMBERS, NEEDED_COLUMNS, RENAMED_COLUMNS, METABOLITES_SHORT
+from src.enderprocess.enums import MonotonicDirection
+from src.enderprocess.file_utils import read_dataframe, write_dataframe
+from src.enderprocess.draw import plot_rejected_hist
 
 
 @dataclass
