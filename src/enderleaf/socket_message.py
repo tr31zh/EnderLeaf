@@ -2,7 +2,7 @@ from dataclasses import dataclass
 import json
 
 
-from src.enderleaf.enums import MsgType, LogLevel
+from src.common.enums import MsgType, LogLevel
 
 
 @dataclass

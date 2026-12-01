@@ -6,8 +6,8 @@ import cv2
 
 from qreader import QReader
 
-from src.enderleaf.enums import LogLevel
-from src.enderleaf.image import load_image
+from src.common.enums import LogLevel
+from src.common.image import load_image
 
 logger = logger = logging.getLogger(__name__)
 

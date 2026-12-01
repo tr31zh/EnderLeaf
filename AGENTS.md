@@ -66,7 +66,7 @@ The repo is split into a `src/` package tree and an `apps/` entry-point tree:
   `enderleaf_main.py` (Flet UI, was `ws_ui.py`), `launch_demo_nodes.py`, and the launch `.sh` scripts.
 
 **All first-party imports are absolute, rooted at the repo root** — e.g.
-`from src.enderleaf.const import PT_NODE_OUTPUT`, `from src.enderscope.bed import bed`. The **repo
+`from src.common.consts import PT_NODE_OUTPUT`, `from src.enderscope.bed import bed`. The **repo
 root must be on `sys.path`** for these to resolve. The `apps/*.py` entry points achieve this by
 `sys.path.append(<repo root>)` + `os.chdir(<repo root>)` at the top of the file (they compute the
 root as `Path(__file__).parent.parent`). When launching any module **directly** (`python

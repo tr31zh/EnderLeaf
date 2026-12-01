@@ -6,19 +6,16 @@ from tqdm import tqdm
 import cv2
 import pandas as pd
 
-from src.enderprocess.consts import TIME_FORMAT, PT_DI_CROPPED
-from src.enderprocess.enums import ImageMergeMethod
-from src.enderprocess.file_utils import read_dataframe, write_dataframe, ensure_folder
-from src.enderprocess.image import (
+from src.common.consts import TIME_FORMAT, PT_DI_CROPPED
+from src.common.enums import ImageMergeMethod
+from src.common.utils_file import read_dataframe, write_dataframe, ensure_folder
+from src.common.image import (
     load_image,
     crop_image,
     Rectangle,
     merge_images_channels,
     get_circles,
 )
-
-
-
 
 
 def is_file_ok(path_to_images, file_name):

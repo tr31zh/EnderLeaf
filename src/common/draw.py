@@ -1,20 +1,29 @@
 import numpy as np
-
-import pandas as pd
 import cv2
+import pandas as pd
 
+import torch
 import albumentations as A
 
 from matplotlib.figure import Figure
-from matplotlib.patches import Circle
 import plotly.express as px
+import plotly.graph_objects as go
 import seaborn as sns
 
-from src.enderleaf.const import COLOR_SPACES, C_CBF_RED, C_CBF_GREEN, C_CBF_BLUE
-from src.enderleaf.image import get_channels
+from src.common.consts import (
+    C_CBF_RED,
+    C_CBF_GREEN,
+    C_CBF_BLUE,
+    COLOR_SPACES,
+    IMAGENET_MEAN,
+    IMAGENET_STD,
+)
+from src.common.image import get_channels
 
 
-def plot_image_to_ax(ax, image, title=None, fontsize=18):
+def plot_image_to_ax(
+    ax, image, title=None, fontsize=18, remove_axis=True, title_loc="center"
+):
     """Plot image to existing ax and set title
 
     Args:
@@ -22,6 +31,8 @@ def plot_image_to_ax(ax, image, title=None, fontsize=18):
         image (Opencv Image): source image
         title (str, optional): image title. Defaults to None.
         fontsize (int, optional): Font size in matplotlib scale. Defaults to 18.
+        remove_axis (bool): Remove ax axii. Defaults to True.
+        title_loc (str): Title location. Defaults to center.
     """
     if len(image.shape) == 2:
         ax.imshow(image, cmap="gray")
@@ -131,86 +142,6 @@ def resize_with_padding(
     )(image=image)["image"]
 
 
-def hconcat_resize_min(
-    im_list: list, interpolation: int = cv2.INTER_CUBIC, height: int | None = None
-) -> np.ndarray:
-    """Horizontally concatenate a list of images
-
-    Args:
-        im_list (list): List of images in OpenCV format
-        interpolation (int, optional): Interpolation method. Defaults to cv2.INTER_CUBIC.
-        height (int | None, optional): Output image height. Defaults to None.
-
-    Returns:
-        np.ndarray: Concatenated image
-    """
-    h_min = min(im.shape[0] for im in im_list) if height is None else height
-    im_list_resize = [
-        resize_with_padding(
-            # Grayscale images are tripled to 3 channels so hconcat aligns them
-            image=im if len(im.shape) == 3 else cv2.merge([im, im, im]),
-            max_size=h_min,
-            out_width=int(im.shape[1] * h_min / im.shape[0]),
-            out_height=h_min,
-            interpolation=interpolation,
-        )
-        for im in im_list
-    ]
-    return cv2.hconcat(im_list_resize)
-
-
-def vconcat_resize_min(
-    im_list: list, interpolation: int = cv2.INTER_CUBIC, width: int | None = None
-) -> np.ndarray:
-    """Vertically concatenate a list of images
-
-    Args:
-        im_list (list): List of images in OpenCV format
-        interpolation (int, optional): Interpolation method. Defaults to cv2.INTER_CUBIC.
-        width (int | None, optional): Output image width. Defaults to None.
-
-    Returns:
-        np.ndarray: Concatenated image
-    """
-    w_min = min(im.shape[1] for im in im_list) if width is None else width
-    im_list_resize = [
-        resize_with_padding(
-            # Grayscale images are tripled to 3 channels so vconcat aligns them
-            image=im if len(im.shape) == 3 else cv2.merge([im, im, im]),
-            max_size=w_min,
-            out_width=w_min,
-            out_height=int(im.shape[0] * w_min / im.shape[1]),
-            interpolation=interpolation,
-        )
-        for im in im_list
-    ]
-    return cv2.vconcat(im_list_resize)
-
-
-def concat_tile_resize(
-    im_list_2d: list,
-    interpolation=cv2.INTER_CUBIC,
-    width: int | None = None,
-    height: int | None = None,
-) -> np.ndarray:
-    """Builds mosaic image from list of images
-
-    Args:
-        im_list_2d (list): List of images
-        interpolation (int, optional): Interpolation mode. Defaults to cv2.INTER_CUBIC.
-        width (int | None, optional): Mosaic width. Defaults to None.
-        height (int | None, optional): Mosaic height. Defaults to None.
-
-    Returns:
-        np.ndarray: Mosaic
-    """
-    im_list_v = [
-        hconcat_resize_min(im_list_h, interpolation=interpolation, height=height)
-        for im_list_h in im_list_2d
-    ]
-    return vconcat_resize_min(im_list_v, interpolation=interpolation, width=width)
-
-
 def plot_focus_plotly(df, width: int = 400):
     """Plots focus values using Plotly
 
@@ -305,4 +236,174 @@ def plot_images_with_histograms(
                 ax_hist.legend()
 
     fig.tight_layout()
+    return fig
+
+
+def draw_marker(
+    image,
+    pos: list,
+    marker_size: int,
+    thickness: int,
+    colors: tuple,
+    marker_type=cv2.MARKER_CROSS,
+):
+    return cv2.drawMarker(
+        cv2.drawMarker(
+            image,
+            pos,
+            color=colors[0],
+            markerType=marker_type,
+            markerSize=marker_size,
+            thickness=thickness,
+        ),
+        pos,
+        color=colors[1],
+        markerType=marker_type,
+        markerSize=marker_size // 2,
+        thickness=thickness // 2,
+    )
+
+
+def draw_seeds(image, input_points, input_labels, marker_size=None, marker_thickness=4):
+    image = image.copy()
+    marker_size = max(image.shape) // 50 if marker_size is None else marker_size
+
+    for seed, label in zip(input_points, input_labels):
+        image = draw_marker(
+            image=image,
+            pos=seed,
+            marker_size=marker_size,
+            thickness=marker_thickness,
+            colors=((255, 255, 255), C_CBF_RED if label == 0 else C_CBF_GREEN),
+            marker_type=cv2.MARKER_TILTED_CROSS if label == 0 else cv2.MARKER_SQUARE,
+        )
+
+    return image
+
+
+def plot_images_with_histograms(
+    images: list,
+    color_spaces: list = ["rgb"],
+    fig_height: int = 4,
+    titles: list | None = None,
+):
+    fig = Figure(
+        figsize=(len(images) * fig_height, fig_height * (len(color_spaces) + 1))
+    )
+    axii = fig.subplots(nrows=1 + len(color_spaces), ncols=len(images))
+    for idx, image in enumerate(images):
+        ax_img = axii[0, idx] if len(images) > 1 else axii[0]
+        ax_hists = axii[1:, idx] if len(images) > 1 else axii[1:]
+
+        ax_img.imshow(image)
+        if titles is not None and len(titles) > idx:
+            ax_img.set_title(titles[idx])
+        ax_img.set_axis_off()
+
+        for ax_hist, color_space in zip(ax_hists, color_spaces):
+            for color_value, color_label, channel in zip(
+                [C_CBF_RED, C_CBF_GREEN, C_CBF_BLUE],
+                COLOR_SPACES[color_space],
+                get_channels(image=image, color_space=color_space),
+            ):
+                histr = cv2.calcHist([channel], [0], None, [256], [0, 256])
+                ax_hist.plot(
+                    histr, color=np.array(color_value) / 255, label=color_label
+                )
+            ax_hist.set_axis_off()
+            if idx == 0:
+                ax_hist.legend()
+
+    fig.tight_layout()
+    return fig
+
+
+def show_torch_image(ax, image, title: str | None = ""):
+    # image is [H, W, 3]
+    assert image.shape[2] == 3
+    ax.imshow(torch.clip((image * IMAGENET_MEAN + IMAGENET_STD) * 255, 0, 255).int())
+    if title is not None:
+        ax.set_title(title, fontsize=16)
+    ax.set_axis_off()
+    return
+
+
+def mae_demo_one_image(img, model):
+    # run MAE
+    pred_target, mask = model(img.float(), mask_ratio=0.85)
+    pred_target, mask = pred_target.to("cpu"), mask.to("cpu")
+    pred, target = pred_target
+    pred = model.unpatchify(pred)
+    pred = torch.einsum("nchw->nhwc", pred).detach().cpu()
+
+    # visualize the mask
+    mask = mask.detach()
+    mask = mask.unsqueeze(-1).repeat(
+        1, 1, model.patch_embed.patch_size[0] ** 2 * 3
+    )  # (N, H*W, p*p*3)
+    mask = model.unpatchify(mask)  # 1 is removing, 0 is keeping
+    mask = torch.einsum("nchw->nhwc", mask).detach().cpu()
+
+    x = torch.einsum("nchw->nhwc", img).to("cpu")
+
+    # masked image
+    im_masked = x * (1 - mask)
+
+    # MAE reconstruction pasted with visible patches
+    im_paste = x * (1 - mask) + pred * mask
+
+    # make the plt figure larger
+    nrows = x.shape[0]
+    fig = Figure(figsize=(4 * nrows, 16))
+    axii = fig.subplots(nrows=4, ncols=nrows)
+
+    if nrows == 1:
+        show_torch_image(axii[0], x[0], "original")
+        show_torch_image(axii[1], im_masked[0], "masked")
+        show_torch_image(axii[2], pred[0], "reconstruction")
+        show_torch_image(axii[3], im_paste[0], "reconstruction + visible")
+    else:
+        for i in range(nrows):
+            show_torch_image(axii[0, i], x[i], "original" if i == 0 else None)
+            show_torch_image(axii[1, i], im_masked[i], "masked" if i == 0 else None)
+            show_torch_image(axii[2, i], pred[i], "reconstruction" if i == 0 else None)
+            show_torch_image(
+                axii[3, i], im_paste[i], "reconstruction + visible" if i == 0 else None
+            )
+
+    fig.tight_layout()
+    return fig
+
+
+def plot_rejected_hist(df_src, height=600):
+    fig = px.histogram(
+        data_frame=df_src.sort_values(["comment"]),
+        x="comment",
+        color="comment",
+        # width=1000,
+        height=height,
+        text_auto=True,
+    ).update_layout(
+        font=dict(
+            family="Courier New, monospace",
+            size=14,
+        ),
+        xaxis=go.layout.XAxis(title="Time", showticklabels=False),
+        xaxis_visible=False,
+        legend=dict(xanchor="center", yanchor="top", y=-0.1, x=0.3),
+    )
+
+    fig.add_annotation(
+        dict(
+            x=0.1,
+            y=-0.12,
+            showarrow=False,
+            text=f"From {df_src.shape[0]} sheets available {df_src[df_src.comment == 'success'].shape[0]} were successfully loaded",
+            textangle=0,
+            xanchor="left",
+            xref="paper",
+            yref="paper",
+        )
+    )
+
     return fig

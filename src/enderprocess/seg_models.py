@@ -21,9 +21,9 @@ from torchmetrics.segmentation import MeanIoU, DiceScore
 
 import segmentation_models_pytorch as smp
 
-from src.enderprocess.enums import AugKind
+from src.common.enums import AugKind
 from src.enderprocess.ml_utils import get_augmentations, get_device
-from src.enderprocess.image import (
+from src.common.image import (
     load_image as base_load_image,
     draw_mask,
     to_mask,

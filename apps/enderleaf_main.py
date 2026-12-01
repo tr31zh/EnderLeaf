@@ -31,12 +31,12 @@ ROOT_FOLDER = APPS_FOLDER.parent
 sys.path.append(str(ROOT_FOLDER))
 os.chdir(str(ROOT_FOLDER))
 
-from src.enderleaf.const import (
+from src.common.consts import (
     DEFAULT_DATETIME_FORMAT,
     PT_IMAGES_RECEIVED,
     PT_IMAGES_VALIDATED,
 )
-from src.enderleaf.enums import (
+from src.common.enums import (
     MsgType,
     LogLevel,
     ControllerCommands,

@@ -19,16 +19,7 @@ except:
 
     import numpy as np
 
-
-
-
-class CardinalPoint(Enum):
-    """Cardinal directions for light positioning"""
-    NORTH = "NORTH"
-    EAST = "EAST"
-    SOUTH = "SOUTH"
-    WEST = "WEST"
-
+from src.common.enums import CardinalPoint
 
 
 @dataclass

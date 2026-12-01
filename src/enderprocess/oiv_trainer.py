@@ -38,7 +38,7 @@ from mlflow.models import infer_signature
 from mlflow.pytorch import log_model
 from mlflow.entities import RunStatus
 
-from src.enderprocess.enums import (
+from src.common.enums import (
     PredictionMode,
     ModelBackbone,
     LogPrintMode,
@@ -48,10 +48,10 @@ from src.enderprocess.enums import (
     LossFn,
     get_dst_mode,
 )
-from src.enderprocess.consts import PT_TMP_CHK_IGNITE, TMP_IGNITE_CHKPT_NAME, PT_ROOT
+from src.common.consts import PT_TMP_CHK_IGNITE, TMP_IGNITE_CHKPT_NAME, PT_ROOT
 from src.enderprocess.ml_utils import get_device, RMSE
-from src.enderprocess.file_utils import write_dataframe
-from src.enderprocess.tools import lcl_print
+from src.common.utils_file import write_dataframe
+from src.common.utils_train import lcl_print
 from src.enderprocess.oiv_models import OivModel, OivDataset
 
 LOG_PRINT_MODE = LogPrintMode.PRINT

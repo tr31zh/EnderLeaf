@@ -1,70 +1,12 @@
 import os
 from pathlib import Path
-from timeit import default_timer as timer
-from datetime import datetime as dt
 import psutil
-import math
 import stat
 from collections import defaultdict
 
 import paramiko
 
 import pandas as pd
-
-from src.enderleaf.const import TIME_FORMAT
-
-
-def format_time(seconds) -> str:
-    """Transform seconds into a human readable time string
-
-    Args:
-        seconds (float): Seconds to convert.
-
-    Returns:
-        str: Seconds as a human readable string.
-    """
-
-    mg, sg = divmod(seconds, 60)
-    hg, mg = divmod(mg, 60)
-    return "{:02.0f}:{:02.0f}:{:02.3f}".format(hg, mg, sg)
-
-
-def time_method(f):
-    """Decorator that prints a function's execution time
-
-    Args:
-        f (function): Function to decorate.
-
-    Returns:
-        function: The decorated function.
-    """
-
-    def new_function(*args, **kwargs):
-        """Time the decorated call and print its elapsed time
-
-        Returns:
-            Any: The decorated function's return value, unchanged.
-        """
-        before = timer()
-        x = f(*args, **kwargs)
-        after = timer()
-        print('"{}" process time = {}'.format(f.__name__, format_time(after - before)))
-        return x
-
-    return new_function
-
-
-def format_datetime(t=None, time_format=TIME_FORMAT) -> str:
-    """Return a formatted datetime string
-
-    Args:
-        t (datetime, optional): Datetime to format. If None, the current local time is used.
-        time_format (str, optional): Strftime format string. Defaults to TIME_FORMAT.
-
-    Returns:
-        str: The formatted datetime string.
-    """
-    return dt.now().strftime(time_format) if t is None else t.strftime(time_format)
 
 
 def ensure_folder(forced_path: Path | str, return_string: bool = False) -> str | Path:
@@ -120,45 +62,6 @@ def get_available_hd() -> float:
         float: Available hard-disk space in gibibytes (GiB).
     """
     return psutil.disk_usage(".").free / 1024**3
-
-
-def scaled_rgb(mag, color_min, color_max) -> tuple:
-    """Return a tuple of integers, as used in AWT/Java plots
-
-    Args:
-        mag (int): Value to map to a color.
-        color_min (int): Minimum value (mapped to blue).
-        color_max (int): Maximum value (mapped to yellow).
-
-    Returns:
-        tuple: RGB tuple of ints in the range 0-255.
-    """
-    try:
-        x = float(mag - color_min) / (color_max - color_min)
-    except ZeroDivisionError:
-        x = 0.5  # color_max == color_min
-    blue = min((max((4 * (0.75 - x), 0.0)), 1.0))
-    red = min((max((4 * (x - 0.25), 0.0)), 1.0))
-    green = min((max((4 * math.fabs(x - 0.5) - 1.0, 0.0)), 1.0))
-    return int(red * 255), int(green * 255), int(blue * 255)
-
-
-def build_color_steps(step_count: int) -> list:
-    """Build a list of step_count different colors, from blue to yellow
-
-    Args:
-        step_count (int): Number of colors in the list.
-
-    Returns:
-        list: List of RGB tuples (see scaled_rgb).
-    """
-    if step_count <= 1:
-        return [(255, 0, 255)]
-    else:
-        return [
-            scaled_rgb(mag=i, color_min=0, color_max=step_count)
-            for i in range(step_count)
-        ]
 
 
 def list_remote_files(sftp: paramiko.sftp_client.SFTPClient, path: str) -> list[Path]:
@@ -260,7 +163,7 @@ def validate_file_content(path: Path | str):
         read_dataframe(path)
     elif suffix in (".png", ".jpg", ".jpeg", ".tif", ".tiff"):
         # Imported lazily to avoid a tools -> image import cycle at module load.
-        from src.enderleaf.image import load_image
+        from src.common.image import load_image
 
         image = load_image(path)
         # A failed decode returns None rather than raising, so treat None as a
@@ -284,3 +187,13 @@ def atomic_move(from_path: Path | str, to_path: Path | str):
     """
     os.replace(str(from_path), str(to_path))
     fsync_dir(to_path.parent)
+
+
+def row_to_path(row: pd.Series, root_path: Path) -> Path:
+    exp = row.exp if "exp" in row else row.experiment
+    inoc = (
+        row.inoc
+        if isinstance(row.inoc, str) and row.inoc.startswith("I")
+        else f"I{row.inoc}"
+    )
+    return root_path.joinpath(exp, inoc).joinpath(row.file_name).with_suffix(".png")
