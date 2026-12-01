@@ -13,7 +13,7 @@ import timm
 
 from coral_pytorch.dataset import corn_label_from_logits
 
-from src.common.consts import PT_DI_SEGMENTED
+from src.common.consts import PT_DS_SEGMENTED
 from src.common.enums import (
     PredictionMode,
     ModelBackbone,
@@ -40,10 +40,10 @@ class OivDataset(Dataset):
         image_size=224,
         predicted_vars: list = [PredictedVariable.OIV],
         prediction_mode: PredictionMode = PredictionMode.REGRESSION,
-        root_path: str | None = PT_DI_SEGMENTED,
+        root_path: str | None = PT_DS_SEGMENTED,
     ):
         self.transform = MaskedAugmentations(
-            kinds=aug_kinds, size=image_size, use_mask=root_path == PT_DI_SEGMENTED
+            kinds=aug_kinds, size=image_size, use_mask=root_path == PT_DS_SEGMENTED
         )
 
         self.data = data.copy()
@@ -180,7 +180,7 @@ class OivModel(nn.Module):
         self,
         data: pd.DataFrame,
         device: str,
-        root_path=PT_DI_SEGMENTED,
+        root_path=PT_DS_SEGMENTED,
         predicted_vars: list = [PredictedVariable.OIV],
         progress_func=None,
     ):
@@ -224,7 +224,7 @@ class OivModel(nn.Module):
         device: str,
         batch_size: int = 32,
         predicted_vars: list = [PredictedVariable.OIV],
-        root_path=PT_DI_SEGMENTED,
+        root_path=PT_DS_SEGMENTED,
         progress_func=None,
     ):
         predictions = []

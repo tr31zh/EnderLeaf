@@ -3,7 +3,9 @@ from typing import Literal
 import base64
 import math
 from typing import Any
+from collections import defaultdict
 
+from tqdm import tqdm
 from joblib import delayed, Parallel
 
 import numpy as np
@@ -28,7 +30,7 @@ from src.common.consts import (
     C_CBF_GREEN,
     C_CBF_BLUE,
 )
-from src.common.enums import ImageMergeMode
+from src.common.enums import ImageMergeMode, MorphOp
 from src.common.utils_shape import Rectangle, Circle
 from src.common.utils_file import row_to_path
 

@@ -6,7 +6,7 @@ from tqdm import tqdm
 import cv2
 import pandas as pd
 
-from src.common.consts import TIME_FORMAT, PT_DI_CROPPED
+from src.common.consts import TIME_FORMAT, PT_DS_CROPPED
 from src.common.enums import ImageMergeMethod
 from src.common.utils_file import read_dataframe, write_dataframe, ensure_folder
 from src.common.image import (
@@ -53,8 +53,8 @@ def parse_images(path_to_data: Path, n_jobs: int = 10, experiments: list = []):
     ).assign(inoc=lambda x: x.inoc.astype(str).str.replace("I", "").astype(int))
 
     for exp in df.exp.unique():
-        ensure_folder(PT_DI_CROPPED.joinpath(exp))
-    path_to_csv = PT_DI_CROPPED.joinpath(f"cropped_data").with_suffix(".csv")
+        ensure_folder(PT_DS_CROPPED.joinpath(exp))
+    path_to_csv = PT_DS_CROPPED.joinpath(f"cropped_data").with_suffix(".csv")
     df_final = (
         read_dataframe(path_to_csv) if path_to_csv.is_file() is True else pd.DataFrame()
     )
@@ -62,7 +62,7 @@ def parse_images(path_to_data: Path, n_jobs: int = 10, experiments: list = []):
         delayed(add_leaf_disc)(
             df[df.cycle_id == cycle_id],
             df_final,
-            PT_DI_CROPPED,
+            PT_DS_CROPPED,
         )
         for cycle_id in tqdm(df.cycle_id.unique())
     )

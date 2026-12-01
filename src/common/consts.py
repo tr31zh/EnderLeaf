@@ -116,8 +116,8 @@ PT_ADDRESSES = PT_CONF.joinpath("addresses.json")
 
 PT_DATA = PT_ROOT.joinpath("data")
 PT_NODE_OUTPUT = PT_DATA.joinpath("node_output")
-PT_IMAGES_RECEIVED = PT_DATA.joinpath("received")
-PT_IMAGES_VALIDATED = PT_DATA.joinpath("validated")
+PT_NODE_RECEIVED = PT_DATA.joinpath("received")
+PT_NODE_VALIDATED = PT_DATA.joinpath("validated")
 
 # EnderProcess
 PT_NO_IMAGES = PT_NODE_OUTPUT.joinpath("images")
@@ -134,8 +134,8 @@ PT_DS_MASKS = PT_DS_IMAGES.joinpath("masks")
 PT_DS_SEGMENTED = PT_DS_IMAGES.joinpath("segmented")
 PT_DS_NATURALIST = PT_DS_IMAGES.joinpath("inaturalist")
 
-PT_DI_CSVS = PT_DATASETS.joinpath("csv")
-PT_DI_EXCELS = PT_DATASETS.joinpath("excels")
+PT_DS_CSVS = PT_DATASETS.joinpath("csv")
+PT_DS_EXCELS = PT_DATASETS.joinpath("excels")
 
 PT_TMP_CHECKPOINT = PT_TMP.joinpath("checkpoints")
 PT_TMP_CHK_IGNITE = PT_TMP_CHECKPOINT.joinpath("ignite")

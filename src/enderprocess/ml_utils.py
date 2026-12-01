@@ -29,7 +29,7 @@ from torch.utils.data import Dataset
 import albumentations as A
 from albumentations.pytorch import ToTensorV2
 
-from src.common.consts import PT_DI_SEGMENTED, IMAGENET_MEAN, IMAGENET_STD
+from src.common.consts import PT_DS_SEGMENTED, IMAGENET_MEAN, IMAGENET_STD
 from src.common.enums import AugKind, PredictedVariable, VarMode
 from src.common.image import load_row
 
@@ -198,7 +198,7 @@ class MaskedAugmentations:
 
 class MaeDataset(Dataset):
     def __init__(
-        self, data: pd.DataFrame, root_path: str = PT_DI_SEGMENTED, transform=None
+        self, data: pd.DataFrame, root_path: str = PT_DS_SEGMENTED, transform=None
     ):
         self.transform = transform
         self.data = data

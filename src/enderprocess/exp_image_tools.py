@@ -11,7 +11,7 @@ from matplotlib.figure import Figure
 
 import panel as pn
 
-from src.common.consts import PT_DI_SEGMENTED, PT_DI_CROPPED, COLOR_SPACES, TIME_FORMAT
+from src.common.consts import PT_DS_SEGMENTED, PT_DS_CROPPED, COLOR_SPACES, TIME_FORMAT
 from src.common.enums import ImageMergeMethod
 from src.common.image import (
     load_row,
@@ -201,13 +201,13 @@ def create_leaf_discs(
         df_leaf_disc = metadata[metadata.cycle_id == cycle_id]
         frist_row = df_leaf_disc.iloc[0]
         file_name = f"{frist_row.exp}#I{frist_row.inoc}#P{frist_row.plate}#R{frist_row.row}#C{frist_row.col}#{int(frist_row.cycle_id)}"
-        segmented_target_folder = PT_DI_SEGMENTED.joinpath(
+        segmented_target_folder = PT_DS_SEGMENTED.joinpath(
             frist_row.exp, f"I{frist_row.inoc}"
         )
         segmented_file_full_path = segmented_target_folder.joinpath(
             file_name
         ).with_suffix(".png")
-        cropped_target_folder = PT_DI_CROPPED.joinpath(
+        cropped_target_folder = PT_DS_CROPPED.joinpath(
             frist_row.exp, f"I{frist_row.inoc}"
         )
         cropped_file_full_path = cropped_target_folder.joinpath(file_name).with_suffix(
@@ -573,7 +573,7 @@ def draw_plate(df: pd.DataFrame, kind: str, fig_size=(18, 18), font_size=12):
             padder(
                 image=load_row(
                     row=line,
-                    root=PT_DI_CROPPED if kind == "raw" else PT_DI_SEGMENTED,
+                    root=PT_DS_CROPPED if kind == "raw" else PT_DS_SEGMENTED,
                 )
             )["image"]
             #     cv2.ROTATE_90_CLOCKWISE,

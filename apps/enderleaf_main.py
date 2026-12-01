@@ -33,8 +33,8 @@ os.chdir(str(ROOT_FOLDER))
 
 from src.common.consts import (
     DEFAULT_DATETIME_FORMAT,
-    PT_IMAGES_RECEIVED,
-    PT_IMAGES_VALIDATED,
+    PT_NODE_RECEIVED,
+    PT_NODE_VALIDATED,
 )
 from src.common.enums import (
     MsgType,
@@ -45,14 +45,14 @@ from src.common.enums import (
     FileTransferStatus,
 )
 from src.enderleaf.socket_message import SocketMessage
-from src.enderleaf.tools import (
-    build_color_steps,
+from src.common.utils_file import (
     ensure_folder,
     list_remote_files,
     list_remote_folders,
     atomic_move,
     validate_file_content,
 )
+from src.common.image import build_color_steps
 
 # MARK: Node configuration
 # Load the node addresses from the shared configuration file. When the file is
@@ -69,7 +69,7 @@ except:
     addresses = {}
 
 
-LOCAL_CLIENTS = False
+LOCAL_CLIENTS = True
 if LOCAL_CLIENTS is True or not addresses:
     # Local/development mode: spawn a fixed number of nodes on sequential
     # localhost ports and treat this client as the main (coordinating) node.
@@ -693,8 +693,8 @@ class NodeUi:
         # Derive the local mirror paths from the tail of the remote path that
         # follows the shared "output" segment, for the received and validated
         # copies respectively.
-        received_file = node_to_local_data_path(src_file, PT_IMAGES_RECEIVED)
-        validated_file = node_to_local_data_path(src_file, PT_IMAGES_VALIDATED)
+        received_file = node_to_local_data_path(src_file, PT_NODE_RECEIVED)
+        validated_file = node_to_local_data_path(src_file, PT_NODE_VALIDATED)
         # Only download when no validated copy exists and the received copy is
         # either missing or out of date (different size from the remote).
         if not validated_file.is_file() and (
@@ -744,8 +744,8 @@ class NodeUi:
         # For each remote subfolder, create the matching received and validated
         # local folders.
         for src_fld in list_remote_folders(sftp, str(PT_DST_NODE_OUTPUT)):
-            ensure_folder(node_to_local_data_path(src_fld, PT_IMAGES_RECEIVED))
-            ensure_folder(node_to_local_data_path(src_fld, PT_IMAGES_VALIDATED))
+            ensure_folder(node_to_local_data_path(src_fld, PT_NODE_RECEIVED))
+            ensure_folder(node_to_local_data_path(src_fld, PT_NODE_VALIDATED))
 
     async def transfer_loop(self) -> bool:
         """Run one SSH/SFTP transfer round for this node's remote output.
