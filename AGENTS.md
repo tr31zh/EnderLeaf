@@ -320,19 +320,38 @@ data-pipeline / UI briefs.
   `flet-datatable2`, `flet-spinkit`, `panel`, `mlflow`, `pytorch-ignite`,
   `timm`, `segmentation-models-pytorch`, `coral-pytorch` are all declared
   dependencies — **do not re-add them** and do not hand-edit `uv.lock`.
-- `--system-site-packages` gives the environment access to the system's
-  `picamera2` / `libcamera` on the Pi; it is harmless elsewhere.
+## Installation
+
+Clone first, then create the venv and install dependencies. There are two cases:
+
+**On the Raspberry Pi** — the Pi provides `picamera2` / `libcamera` in the *system*
+Python, so the venv must be built with `--system-site-packages` to reach them
+(`python3 -m venv`, *not* uv — uv does not accept `--system-site-packages` that way):
+```
+python3 -m venv --system-site-packages .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+Development is never done on the Pi, so there is no need to sync anything back
+from pip into uv.
+
+**On any other system (development)** — install
+[uv](https://docs.astral.sh/uv/getting-started/installation/), then:
+```
+uv venv
+uv sync
+```
+After installing any new package with uv, always regenerate `requirements.txt`
+so it stays in sync:
+```
+uv export --no-hashes --format requirements-txt > requirements.txt
+```
 
 ## Running
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then (same
-on the Raspberry Pi and on any other system — uv supports
-`--system-site-packages`):
 ```
 git clone -b enderleaf https://github.com/tr31zh/EnderLeaf.git
 cd EnderLeaf
-uv venv --system-site-packages
-uv sync
 # run the node (default port 8765) — entry points live in apps/ and add the repo root to sys.path
 python apps/enderleaf_node.py            # or: apps/launch_node.sh
 ```

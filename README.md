@@ -96,21 +96,44 @@ The **control message protocol** is defined in `enderleaf/socket_message.py`
 
 ## Installation
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then (same steps on the
-Raspberry Pi and on any other system):
+Clone the repository first:
 ```
 git clone -b enderleaf https://github.com/tr31zh/EnderLeaf.git
 cd EnderLeaf
-uv venv --system-site-packages
+```
+
+Then create the virtual environment and install dependencies. There are two cases:
+
+### On the Raspberry Pi
+
+The Pi provides `picamera2` / `libcamera` in the **system** Python, so the venv must be created with
+`--system-site-packages` to reach them. Development is never done on the Pi, so there is no need to
+sync anything back from pip into uv:
+```
+python3 -m venv --system-site-packages .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+- `--system-site-packages` gives the venv access to the system's `picamera2` / `libcamera`, which
+  the Pi requires to drive the camera.
+- Python **≥ 3.14**.
+
+### On any other system (development)
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
+```
+uv venv
 uv sync
 ```
-- `--system-site-packages` gives the environment access to the system's `picamera2` / `libcamera`
-  on the Raspberry Pi; it is harmless elsewhere.
-- Dependencies are declared in `pyproject.toml` (uv) and `requirements.txt` (uv-exported).
-- Python **≥ 3.14**.
 - Off-Pi, `picamera2` / `libcamera` imports fail and the code transparently falls back to
   `enderleaf/dummy_camera.py` (`simulate_camera = True`), so the controller can be developed and
   run without hardware.
+- Dependencies are declared in `pyproject.toml` (uv) and mirrored to `requirements.txt`. **After
+  installing any new package with uv, always regenerate `requirements.txt`** so it stays in sync:
+  ```
+  uv export --no-hashes --format requirements-txt > requirements.txt
+  ```
+
 
 ## Running
 

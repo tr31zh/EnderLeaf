@@ -11,7 +11,8 @@ from segment_anything import sam_model_registry, SamPredictor
 from src.common.consts import PT_CHECKPOINTS
 from src.enderprocess.ml_utils import get_device
 from src.common.utils_shape import Circle
-from src.common.image import draw_mask, draw_seeds
+from src.common.draw import draw_seeds
+from src.common.image import draw_mask
 
 
 def get_predictor():
