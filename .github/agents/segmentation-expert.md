@@ -86,4 +86,4 @@ Two complementary techniques coexist; know which one is in use:
 - Keep the MLflow logging contract in `seg_trainer.train_model`
   (params + `final_*` metrics + `log_model`).
 - No test suite exists; validate visually with the demo/prediction helpers and
-  the `data_handler.ipynb` "Extract Leaf Discs" cells.
+  the `ep_data_handler.ipynb` "Extract Leaf Discs" cells.

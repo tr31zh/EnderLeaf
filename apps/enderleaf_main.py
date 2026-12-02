@@ -69,7 +69,7 @@ except:
     addresses = {}
 
 
-LOCAL_CLIENTS = True
+LOCAL_CLIENTS = False
 if LOCAL_CLIENTS is True or not addresses:
     # Local/development mode: spawn a fixed number of nodes on sequential
     # localhost ports and treat this client as the main (coordinating) node.

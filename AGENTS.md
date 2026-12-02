@@ -35,7 +35,7 @@ disease-resistance scores:
   the disc's **OIV** resistance index (1–9) plus related disease-severity variables
   via regression / classification / ordinal models. The end-to-end prototype
   (segment → predict → embed) lives in
-  [`notebooks/data_handler.ipynb`](notebooks/data_handler.ipynb).
+  [`notebooks/ep_data_handler.ipynb`](notebooks/ep_data_handler.ipynb).
 
 ![EnderLeaf](./addons/resources/hardware_setup.png)
 
@@ -168,7 +168,7 @@ Key state on `EnderLeafController`: crop margins, `plate_x/y/row_count/col_count
 ## Processing pipeline — `src/enderprocess/` (formerly `EnderLeafMl`)
 
 The end-to-end **segment → predict → embed** flow (prototyped in
-`notebooks/data_handler.ipynb`, and the behaviour reference for the Flet GUI in
+`notebooks/ep_data_handler.ipynb`, and the behaviour reference for the Flet GUI in
 `src/enderprocess/data_handler_ui.py`):
 
 1. **Ingest** images + metadata from acquisition (`data/validated/`); load the
@@ -205,7 +205,7 @@ data-pipeline / UI briefs.
 | `checkpoints/` | Pretrained weights (`sam_vit_h_4b8939.pth`, `mae_pretrain_vit_{base,large,huge}.pth`). Large, git-ignored. |
 | `addons/` | Non-Python assets: `conf/addresses.json` (node config, **per-installation, git-ignored** — copy `addresses.sample.json`), `diagrams/` (drawio), `freecad/` (`.FCStd`, `.step`, `.gcode`), `enderlights/enderlights.ino` (Arduino firmware, **no longer used** — the LED ring is driven from the Pi GPIO via `enderlights_pi.py`), `tests/path2.gcode` (G-code sample; no automated test suite). |
 | `demos/` | Low-level Jupyter demos (some inherited from the original Enderscope project). They illustrate low-level functionality and remain useful for understanding the code. |
-| `notebooks/` | **Active dev/test area** for new features, incl. `data_handler.ipynb` (the end-to-end segment→predict→embed prototype). For prototyping, not source of truth. |
+| `notebooks/` | **Active dev/test area** for new features, incl. `ep_data_handler.ipynb` (the end-to-end segment→predict→embed prototype). For prototyping, not source of truth. |
 | `logs/` | Generated logs (the `apps/` UI writes under `apps/logs/` at runtime; git-ignored). |
 | `scripts/` | **Vestigial / currently empty.** The old `EnderLeafMl` training entry points (e.g. `train_oiv_model.py`) were reference/throwaway and are not present; treat `scripts/` as a place for throwaway entry points, not the supported API. |
 
@@ -356,7 +356,7 @@ flet run --web apps/enderleaf_main.py    # Flet web       — or: apps/launch_we
 
 Processing pipeline (ML) — run from the repo root:
 ```
-uv run jupyter notebooks/data_handler.ipynb        # end-to-end segment→predict→embed
+uv run jupyter notebooks/ep_data_handler.ipynb        # end-to-end segment→predict→embed
 uv run flet run src/enderprocess/data_handler_ui.py   # Flet GUI shell (stubbed views)
 ```
 
@@ -475,7 +475,7 @@ known-broken until the environment/import work is finished:
 - **`scripts/` is empty.** The old `EnderLeafMl` reference entry points
   (`train_oiv_model.py`, …) were not carried over; notebooks are the current
   reference for training/processing runs.
-- **`notebooks/data_handler.ipynb` still points at a sibling repo** — it derives
+- **`notebooks/ep_data_handler.ipynb` still points at a sibling repo** — it derives
   `PT_ENDERLEAF = PT_ROOT/../EnderLeaf` and `PT_EL_VAL` from that sibling. Now that
   acquisition and processing coexist, re-point it at this repo's own
   `data/validated/` (the notebook's `src.*` imports are otherwise already updated).
