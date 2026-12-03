@@ -62,10 +62,8 @@ class SegmentationEvaluator:
         Returns:
             dict: Evaluated losses
         """
-        pred_mask = self.model.predict(image, binary_mode=True)
+        pred_mask = self.model.predict(load_image(image), binary_mode=True)
         gt_mask = load_image(mask, is_mask="binary") if isinstance(mask, Path) else mask
-        if self.transform is not None:
-            gt_mask = self.transform(image=gt_mask)["image"]
         pred_mask = torch.from_numpy(pred_mask.astype(int)).unsqueeze(0)
         gt_mask = torch.from_numpy(gt_mask.astype(int)).unsqueeze(0)
         return {k: v(pred_mask, gt_mask).item() for k, v in LOSSES.items()}
@@ -93,20 +91,20 @@ class SegmentationEvaluator:
             total=min(len(image_paths), len(mask_paths)), desc=desc_root, disable=silent
         ) as pb:
             for image_path, mask_path in zip(image_paths, mask_paths):
-                # try:
-                loss_vals = self.evaluate_image(image=image_path, mask=mask_path)
-                # except Exception as e:
-                #     logging.error(str(e))
-                #     data["errors"].append(f"{image_path}: {str(e)}")
-                #     pb.set_description(f"{desc_root}, ERROR {Path(image_path).name}")
-                # else:
-                data["image_name"].append(image_path.name)
-                for k, v in loss_vals.items():
-                    data[k].append(v)
-                desc = f"{desc_root}: "
-                for k in LOSSES.keys():
-                    desc += f"[{k}={sum(data[k]) / len(data[k]):.3f}]"
-                pb.set_description(desc=desc)
+                try:
+                    loss_vals = self.evaluate_image(image=image_path, mask=mask_path)
+                except Exception as e:
+                    logging.error(str(e))
+                    data["errors"].append(f"{image_path}: {str(e)}")
+                    pb.set_description(f"{desc_root}, ERROR {Path(image_path).name}")
+                else:
+                    data["image_name"].append(image_path.name)
+                    for k, v in loss_vals.items():
+                        data[k].append(v)
+                    desc = f"{desc_root}: "
+                    for k in LOSSES.keys():
+                        desc += f"[{k}={sum(data[k]) / len(data[k]):.3f}]"
+                    pb.set_description(desc=desc)
                 pb.update(1)
 
         for loss in LOSSES.keys():
@@ -256,7 +254,7 @@ class DiscSegmenterNet(nn.Module):
         ys = []
         device = get_device()
         for sample_image, sample_mask in tqdm(
-            dataset, desc="Evaluating dataset", disable=silent
+            dataset, desc="Setting threshold", disable=silent
         ):
             ys.append(sample_mask.squeeze(0).cpu().numpy().ravel())
             probs.append(

@@ -60,8 +60,21 @@ def format_datetime(t=None, time_format=TIME_FORMAT) -> str:
 
 
 def timeit(func):
+    """Decorator that prints a function's wall-clock execution time.
+
+    Args:
+        func (function): Function to time.
+
+    Returns:
+        function: The wrapped function, which prints its elapsed time on each call.
+    """
     @wraps(func)
     def timeit_wrapper(*args, **kwargs):
+        """Run the wrapped call and print its wall-clock execution time.
+
+        Returns:
+            Any: The wrapped function's return value, unchanged.
+        """
         start_time = time.perf_counter()
         result = func(*args, **kwargs)
         print(
@@ -70,7 +83,3 @@ def timeit(func):
         return result
 
     return timeit_wrapper
-
-
-def format_datetime(t=None, time_format=TIME_FORMAT):
-    return dt.now().strftime(time_format) if t is None else t.strftime(time_format)

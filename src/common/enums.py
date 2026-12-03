@@ -292,6 +292,14 @@ class PredictionMode(Enum):
     """Ordinal regression mode"""
 
     def to_exp_name(self, suffix):
+        """Build an experiment name from a suffix and this mode.
+
+        Args:
+            suffix (str): Experiment name prefix.
+
+        Returns:
+            str: The combined experiment name, '<suffix>_<mode>'.
+        """
         return f"{suffix}_{self.value}"
 
 
@@ -307,6 +315,7 @@ class ModelBackbone(str, Enum):
 
     @property
     def image_size(self) -> int:
+        """Return the input image size this backbone expects."""
         match self:
             case ModelBackbone.MOBILNET_V4_CONV_LARGE:
                 return 544
@@ -361,6 +370,7 @@ class PredictedVariable(Enum):
     DPI = "dpi"
 
     def short(self):
+        """Return the short column abbreviation for this variable."""
         match self:
             case PredictedVariable.OIV:
                 return "o"
@@ -381,10 +391,12 @@ class PredictedVariable(Enum):
 
     @property
     def pred(self):
+        """Return the name of this variable's prediction column."""
         return self.value + "_pred"
 
     @property
     def possible_values(self):
+        """Return the discrete set of values this variable can take."""
         match self:
             case PredictedVariable.OIV:
                 return [1, 3, 5, 7, 9]
@@ -402,6 +414,14 @@ class PredictedVariable(Enum):
                 raise NotImplementedError(f"Unknown variable: {self}")
 
     def _scale_down(self, var):
+        """Scale a source value of this variable down to the range 0-1.
+
+        Args:
+            var: Value(s) in the variable's source range.
+
+        Returns:
+            The value(s) scaled to 0-1.
+        """
         match self:
             case PredictedVariable.OIV:
                 return (var - 1) / 8
@@ -419,6 +439,15 @@ class PredictedVariable(Enum):
                 raise NotImplementedError(f"Unknown variable: {self}")
 
     def _scale_up(self, var, to_int: bool):
+        """Scale a 0-1 value of this variable back up to its source range.
+
+        Args:
+            var: Value(s) scaled to 0-1.
+            to_int (bool): Cast the result to int when True.
+
+        Returns:
+            The value(s) in the variable's source range.
+        """
         match self:
             case PredictedVariable.OIV:
                 result = var * 8 + 1
@@ -437,6 +466,15 @@ class PredictedVariable(Enum):
         return result.astype(int) if to_int is True else result
 
     def _compress(self, var, to_int: bool):
+        """Compress a source value of this variable to a gapless discrete scale.
+
+        Args:
+            var: Value(s) in the variable's source range.
+            to_int (bool): Cast the result to int when True.
+
+        Returns:
+            The compressed value(s).
+        """
         match self:
             case (
                 PredictedVariable.OIV
@@ -456,6 +494,15 @@ class PredictedVariable(Enum):
         return result.astype(int) if to_int is True else result
 
     def _expand(self, var, to_int: bool):
+        """Expand a compressed value of this variable back to its source range.
+
+        Args:
+            var: Compressed value(s).
+            to_int (bool): Cast the result to int when True.
+
+        Returns:
+            The value(s) in the variable's source range.
+        """
         match self:
             case (
                 PredictedVariable.OIV
@@ -475,6 +522,16 @@ class PredictedVariable(Enum):
         return result.astype(int) if to_int is True else result
 
     def transform(self, var, src, dst: VarMode):
+        """Transform a value of this variable from one mode to another.
+
+        Args:
+            var: Value(s) in the source mode.
+            src (VarMode): Source variable mode.
+            dst (VarMode): Destination variable mode.
+
+        Returns:
+            The value(s) in the destination mode.
+        """
         match src:
             case VarMode.SOURCE:
                 match dst:
@@ -568,10 +625,12 @@ class PredictedVariable(Enum):
 
     @staticmethod
     def all() -> list:
+        """Return every PredictedVariable member."""
         return list(PredictedVariable)
 
     @staticmethod
     def annotated() -> list:
+        """Return the variables that appear in annotated datasets."""
         return [
             PredictedVariable.OIV,
             PredictedVariable.SPORULATION,
@@ -583,6 +642,15 @@ class PredictedVariable(Enum):
 
     @staticmethod
     def sporulation(add_oiv: bool, add_dpi: bool) -> list:
+        """Return the sporulation variables, optionally with OIV and/or DPI.
+
+        Args:
+            add_oiv (bool): Include PredictedVariable.OIV.
+            add_dpi (bool): Include PredictedVariable.DPI.
+
+        Returns:
+            list: The selected PredictedVariable members.
+        """
         result = [PredictedVariable.SPORULATION, PredictedVariable.DENSITE_SPORULATION]
         if add_oiv is True:
             result.append(PredictedVariable.OIV)
@@ -592,6 +660,15 @@ class PredictedVariable(Enum):
 
     @staticmethod
     def necrosis(add_oiv: bool, add_dpi: bool) -> list:
+        """Return the necrosis variables, optionally with OIV and/or DPI.
+
+        Args:
+            add_oiv (bool): Include PredictedVariable.OIV.
+            add_dpi (bool): Include PredictedVariable.DPI.
+
+        Returns:
+            list: The selected PredictedVariable members.
+        """
         result = [
             PredictedVariable.NECROSE,
             PredictedVariable.TAILLE_NECROSE,
@@ -605,6 +682,15 @@ class PredictedVariable(Enum):
 
     @staticmethod
     def binary(add_oiv: bool, add_dpi: bool) -> list:
+        """Return the binary (presence/absence) variables, optionally with OIV/DPI.
+
+        Args:
+            add_oiv (bool): Include PredictedVariable.OIV.
+            add_dpi (bool): Include PredictedVariable.DPI.
+
+        Returns:
+            list: The selected PredictedVariable members.
+        """
         result = [PredictedVariable.SPORULATION, PredictedVariable.NECROSE]
         if add_oiv is True:
             result.append(PredictedVariable.OIV)
@@ -614,6 +700,15 @@ class PredictedVariable(Enum):
 
     @staticmethod
     def no_binary(add_oiv: bool, add_dpi: bool) -> list:
+        """Return the non-binary (quantitative) variables, optionally with OIV/DPI.
+
+        Args:
+            add_oiv (bool): Include PredictedVariable.OIV.
+            add_dpi (bool): Include PredictedVariable.DPI.
+
+        Returns:
+            list: The selected PredictedVariable members.
+        """
         result = [
             PredictedVariable.DENSITE_SPORULATION,
             PredictedVariable.TAILLE_NECROSE,
@@ -627,10 +722,19 @@ class PredictedVariable(Enum):
 
     @staticmethod
     def oiv_dpi() -> list:
+        """Return the OIV and DPI variables."""
         return [PredictedVariable.OIV, PredictedVariable.DPI]
 
     @staticmethod
     def long(short_name: str):
+        """Resolve a short column abbreviation to its PredictedVariable.
+
+        Args:
+            short_name (str): Short abbreviation (e.g. "o", "ds", "sn").
+
+        Returns:
+            PredictedVariable: The matching variable.
+        """
         match short_name:
             case "o":
                 return PredictedVariable.OIV
@@ -651,18 +755,50 @@ class PredictedVariable(Enum):
 
     @staticmethod
     def abridge(columns: list) -> str:
+        """Join the short abbreviations of the given variables with dots.
+
+        Args:
+            columns (list): Iterable of PredictedVariable members.
+
+        Returns:
+            str: The dotted string of short abbreviations.
+        """
         return ".".join([c.short() for c in PredictedVariable if c in columns])
 
     @staticmethod
     def embiggen(compressed_columns: str) -> list:
+        """Expand a dotted string of short abbreviations to variables.
+
+        Args:
+            compressed_columns (str): Dotted string of short abbreviations.
+
+        Returns:
+            list: The resolved PredictedVariable members.
+        """
         return [PredictedVariable.long(c) for c in compressed_columns.split(".")]
 
     @staticmethod
     def var_names(columns: list) -> str:
+        """Return the value (full) names of the given variables.
+
+        Args:
+            columns (list): Iterable of PredictedVariable members.
+
+        Returns:
+            str: The full variable names (listed per the signature).
+        """
         return [c.value for c in columns]
 
     @staticmethod
     def plot_order(vars: list) -> list:
+        """Return the given variables in the canonical plotting order.
+
+        Args:
+            vars (list): PredictedVariable members to order.
+
+        Returns:
+            list: The variables sorted by their canonical plot position.
+        """
         return [
             v
             for v in [
@@ -693,6 +829,15 @@ class AugKind(Enum):
 def get_dst_mode(
     prediction_mode: PredictionMode, predicted_vars: list[PredictedVariable]
 ) -> VarMode:
+    """Return the destination VarMode implied by a prediction mode and its vars.
+
+    Args:
+        prediction_mode (PredictionMode): The prediction mode.
+        predicted_vars (list[PredictedVariable]): The variables being predicted.
+
+    Returns:
+        VarMode: The destination variable mode for the given configuration.
+    """
     match prediction_mode:
         case PredictionMode.CLASSIFICATION | PredictionMode.ORDINAL_REGRESSION:
             return VarMode.COMPRESSED
@@ -711,6 +856,20 @@ def get_dst_mode(
 def transform_variables(
     df: pd.DataFrame, variables: list[PredictedVariable], src: VarMode, dst: VarMode
 ) -> pd.DataFrame:
+    """Transform the value and prediction columns of a dataframe between modes.
+
+    For each variable, both its source column and its '<value>_pred' column are
+    transformed from src to dst in place.
+
+    Args:
+        df (pd.DataFrame): Dataframe holding the variable columns.
+        variables (list[PredictedVariable]): Variables to transform.
+        src (VarMode): Source variable mode.
+        dst (VarMode): Destination variable mode.
+
+    Returns:
+        pd.DataFrame: The dataframe with the transformed columns assigned.
+    """
     return df.assign(
         **{
             v.value: lambda x: v.transform(var=x[v.value], src=src, dst=dst)
@@ -731,6 +890,14 @@ class TrainMode(Enum):
     HAIR_DETECTION = "HAIR_DETECTION"
 
     def transform_data(self, data) -> pd.DataFrame:
+        """Return the training data prepared for this mode.
+
+        Args:
+            data (pd.DataFrame): Raw training data.
+
+        Returns:
+            pd.DataFrame: The mode-specific subset/filtered training data.
+        """
         match self:
             case TrainMode.STANDARD | TrainMode.HAIR_DETECTION:
                 return data
@@ -758,6 +925,14 @@ class TrainMode(Enum):
                 raise NotImplementedError("Unknown mode {self}")
 
     def split_train_val_test(self, data) -> tuple:
+        """Split the data into train/val/test sets as this mode requires.
+
+        Args:
+            data (pd.DataFrame): Data to split.
+
+        Returns:
+            tuple: (train, test) split for STANDARD, or (data, None) otherwise.
+        """
         match self:
             case TrainMode.STANDARD:
                 return train_test_split(
@@ -770,6 +945,7 @@ class TrainMode(Enum):
 
     @property
     def target_exp(self) -> str:
+        """Return the MLflow experiment name this mode trains under."""
         match self:
             case TrainMode.STANDARD:
                 return "OIV"
@@ -790,4 +966,13 @@ class ExpDataPath(Enum):
     PREDICTED_DATA = "predicted_data"
 
     def folder_path(self, root_path: Path, exp_name: str) -> Path:
+        """Build the folder path for this data kind under an experiment.
+
+        Args:
+            root_path (Path): Root the path is built under.
+            exp_name (str): Experiment name.
+
+        Returns:
+            Path: root_path / <exp_name> / <kind>.
+        """
         return root_path.joinpath(exp_name).joinpath(self.value)

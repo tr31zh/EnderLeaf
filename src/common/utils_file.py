@@ -189,11 +189,30 @@ def atomic_move(from_path: Path | str, to_path: Path | str):
     fsync_dir(to_path.parent)
 
 
-def row_to_path(row: pd.Series, root_path: Path) -> Path:
+def row_to_path(row: pd.Series, root_path: Path, enforce_parent_folder:bool=False) -> Path:
+    """Build an image path from a metadata row.
+
+    The experiment and inoculum columns are read off the row (accepting either
+    exp/experiment and an inoc value with or without a leading "I"), and combined
+    with the row's file_name to form root_path / <exp> / <inoc> / <file_name>.png.
+
+    Args:
+        row (pd.Series): Metadata row holding the exp/experiment, inoc, and
+            file_name columns.
+        root_path (Path): Root the image path is built under.
+        enforce_parent_folder (bool, optional): Create the parent folder if
+            missing. Defaults to False.
+
+    Returns:
+        Path: The reconstructed image path.
+    """
     exp = row.exp if "exp" in row else row.experiment
     inoc = (
         row.inoc
         if isinstance(row.inoc, str) and row.inoc.startswith("I")
         else f"I{row.inoc}"
     )
-    return root_path.joinpath(exp, inoc).joinpath(row.file_name).with_suffix(".png")
+    result = root_path.joinpath(exp, inoc).joinpath(row.file_name).with_suffix(".png")
+    if enforce_parent_folder:
+        ensure_folder(result.parent)
+    return result

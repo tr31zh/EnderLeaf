@@ -423,11 +423,16 @@ def upload_model_to_logger(
     lcl_print(f"  - Uploading model with signature", log_print_mode=LOG_PRINT_MODE)
     test_batch = val_dataset[0]["image"]
     test_batch = test_batch.unsqueeze(0)
-    signature = infer_signature(
-        model_input=test_batch.numpy(),
-        model_output=model(test_batch.to(device))[0].detach().cpu().numpy(),
+    log_model(
+        pytorch_model=model,
+        name="model",
+        signature=infer_signature(
+            model_input=test_batch.numpy(),
+            model_output=model(test_batch.to(device))[0].detach().cpu().numpy(),
+        ),
+        input_example=test_batch.to(device),
+        serialization_format="pickle",
     )
-    log_model(model, "model", signature=signature)
 
 
 def get_model(run_id) -> OivModel:

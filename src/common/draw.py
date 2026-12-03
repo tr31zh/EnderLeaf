@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import cv2
 import pandas as pd
@@ -17,8 +19,10 @@ from src.common.consts import (
     COLOR_SPACES,
     IMAGENET_MEAN,
     IMAGENET_STD,
+    PT_DS_SEGMENTED,
 )
-from src.common.image import get_channels
+from src.common.utils_file import row_to_path
+from src.common.image import get_channels, load_image, replace_color
 
 
 def plot_image_to_ax(
@@ -247,6 +251,20 @@ def draw_marker(
     colors: tuple,
     marker_type=cv2.MARKER_CROSS,
 ):
+    """Draw a two-layer marker (an outer and a smaller inner one) at pos.
+
+    Args:
+        image (np.ndarray): Image to draw on (copied by the first call).
+        pos (list): (x, y) location of the marker.
+        marker_size (int): Size of the outer marker; the inner one is half this.
+        thickness (int): Thickness of the outer marker; the inner one is half this.
+        colors (tuple): (outer_color, inner_color) used for the two layers.
+        marker_type (int, optional): OpenCV marker type. Defaults to
+            cv2.MARKER_CROSS.
+
+    Returns:
+        np.ndarray: The image with the two-layer marker drawn.
+    """
     return cv2.drawMarker(
         cv2.drawMarker(
             image,
@@ -265,6 +283,22 @@ def draw_marker(
 
 
 def draw_seeds(image, input_points, input_labels, marker_size=None, marker_thickness=4):
+    """Annotate an image with seed markers, colour-coded by label.
+
+    Label 0 (background) seeds are drawn as red tilted crosses, every other label (foreground) as green
+    squares.
+
+    Args:
+        image (np.ndarray): Image to annotate (copied before drawing).
+        input_points (list): List of (x, y) seed locations.
+        input_labels (list): Label for each seed; 0 selects the red cross marker.
+        marker_size (int, optional): Marker size. If None, it is derived from the
+            image size. Defaults to None.
+        marker_thickness (int, optional): Marker line thickness. Defaults to 4.
+
+    Returns:
+        np.ndarray: The image with the seed markers drawn.
+    """
     image = image.copy()
     marker_size = max(image.shape) // 50 if marker_size is None else marker_size
 
@@ -287,6 +321,18 @@ def plot_images_with_histograms(
     fig_height: int = 4,
     titles: list | None = None,
 ):
+    """Plot images side by side with a per-color-space channel histogram below each.
+
+    Args:
+        images (list): Images to display.
+        color_spaces (list, optional): Color spaces whose channel histograms are
+            plotted. Defaults to ["rgb"].
+        fig_height (int, optional): Height of each column. Defaults to 4.
+        titles (list, optional): Per-image titles. Defaults to None.
+
+    Returns:
+        Figure: The matplotlib figure.
+    """
     fig = Figure(
         figsize=(len(images) * fig_height, fig_height * (len(color_spaces) + 1))
     )
@@ -319,6 +365,16 @@ def plot_images_with_histograms(
 
 
 def show_torch_image(ax, image, title: str | None = ""):
+    """Display a normalized torch image on a matplotlib axis.
+
+    The image is un-normalized with IMAGENET_MEAN/IMAGENET_STD and scaled to
+    0-255 before display.
+
+    Args:
+        ax (matplotlib.axes.Axes): Axis to draw on.
+        image (torch.Tensor): Image tensor of shape [H, W, 3].
+        title (str, optional): Title shown above the image. Defaults to "".
+    """
     # image is [H, W, 3]
     assert image.shape[2] == 3
     ax.imshow(torch.clip((image * IMAGENET_MEAN + IMAGENET_STD) * 255, 0, 255).int())
@@ -329,6 +385,18 @@ def show_torch_image(ax, image, title: str | None = ""):
 
 
 def mae_demo_one_image(img, model):
+    """Build a MAE reconstruction demo figure for one or more images.
+
+    Runs the model, unpatchifies the prediction and mask, and lays out the
+    original, masked, reconstructed, and reconstruction+visible images.
+
+    Args:
+        img (torch.Tensor): Input image tensor of shape [N, C, H, W].
+        model (nn.Module): Masked autoencoder exposing unpatchify and patch_embed.
+
+    Returns:
+        Figure: The matplotlib figure with the reconstruction demo.
+    """
     # run MAE
     pred_target, mask = model(img.float(), mask_ratio=0.85)
     pred_target, mask = pred_target.to("cpu"), mask.to("cpu")
@@ -376,6 +444,15 @@ def mae_demo_one_image(img, model):
 
 
 def plot_rejected_hist(df_src, height=600):
+    """Plot a histogram of sheet load comments, annotated with the success count.
+
+    Args:
+        df_src (pd.DataFrame): Source data holding a comment column.
+        height (int, optional): Plotly figure height. Defaults to 600.
+
+    Returns:
+        Figure: The plotly figure.
+    """
     fig = px.histogram(
         data_frame=df_src.sort_values(["comment"]),
         x="comment",
@@ -406,4 +483,70 @@ def plot_rejected_hist(df_src, height=600):
         )
     )
 
+    return fig
+
+
+def draw_plate(
+    df: pd.DataFrame,
+    fig_size=(18, 18),
+    font_size=12,
+    background_color: list | tuple | None = None,
+    root_path: Path = PT_DS_SEGMENTED,
+):
+    """Arrange a plate of leaf disc images on a 9x9 grid by their row/col.
+
+    Each image is looked up via row_to_path, padded to at least 1024x1024, and
+    labelled with its row/col; missing files are skipped.
+
+    Args:
+        df (pd.DataFrame): Dataframe with row, col, and path columns.
+        fig_size (tuple, optional): Figure size in inches. Defaults to (18, 18).
+        font_size (int, optional): Font size of the row/col labels. Defaults to 12.
+        background_color (list | tuple, optional): Colour replacing black
+            pixels. Defaults to None.
+        root_path (Path, optional): Root the image paths are built under.
+            Defaults to PT_DS_SEGMENTED.
+
+    Returns:
+        Figure: The matplotlib figure with the plate.
+    """
+    fig = Figure(figsize=fig_size)
+    axii = fig.subplots(nrows=9, ncols=9)
+    padder = A.PadIfNeeded(min_height=1024, min_width=1024)
+
+    for _, line in df.iterrows():
+        image_path = row_to_path(row=line, root_path=root_path)
+        if not image_path.is_file():
+            continue
+        row = line.row
+        col = line.col
+        if isinstance(row, str):
+            row = ord(row) - 64
+        if isinstance(col, str):
+            col = ord(col) - 64
+        row -= 1
+        col -= 1
+        ax = axii[row, col]
+        image = padder(image=load_image(image_path=image_path))["image"]
+        if background_color is not None:
+            image = replace_color(
+                image=image, old_color=(0, 0, 0), new_color=background_color
+            )
+        ax.imshow(image)
+        t = ax.text(
+            30,
+            30,
+            f"{line.row}, {line.col}",
+            ha="left",
+            va="top",
+            fontsize=font_size,
+            color="white",
+        )
+        t.set_bbox(dict(facecolor="black", alpha=1, edgecolor="red"))
+
+    for ax in axii.flat:
+        ax.set_axis_off()
+
+    fig.tight_layout()
+    fig.subplots_adjust(wspace=0, hspace=0)
     return fig

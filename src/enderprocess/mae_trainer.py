@@ -205,11 +205,16 @@ def upload_model_to_logger(
 
     test_batch = val_dataset[0]
     test_batch = test_batch.unsqueeze(0)
-    signature = infer_signature(
-        model_input=test_batch.numpy(),
-        model_output=model(test_batch.to(get_device()))[0].detach().cpu().numpy(),
+    log_model(
+        model=model,
+        name="model",
+        signature=infer_signature(
+            model_input=test_batch.numpy(),
+            model_output=model(test_batch.to(get_device()))[0].detach().cpu().numpy(),
+        ),
+        input_example=test_batch.to(get_device()),
+        serialization_format="pickle",
     )
-    log_model(model, "model", signature=signature)
 
 
 def get_model(run_id) -> MaskedAutoencoderViT:
@@ -257,7 +262,9 @@ def train_model(
     val_aug = get_augmentation(
         kinds=["resize", "normalize", "to_tensor"], size=img_size
     )
-    train, val = train_test_split(data, test_size=0.3, random_state=42, stratify=data.oiv)
+    train, val = train_test_split(
+        data, test_size=0.3, random_state=42, stratify=data.oiv
+    )
     train_dataset = MaeDataset(data=train, transform=train_aug)
     val_dataset = MaeDataset(data=val, transform=val_aug)
     demo_dataset = MaeDataset(

@@ -75,6 +75,16 @@ def build_color_steps(step_count: int) -> list:
 
 
 def replace_color(image, old_color: tuple, new_color: tuple):
+    """Replace every pixel of a colour with another.
+
+    Args:
+        image (np.ndarray): Source image (modified in place).
+        old_color (tuple): Colour to replace, matched exactly on every channel.
+        new_color (tuple): Colour to substitute.
+
+    Returns:
+        np.ndarray: The image with the colour replaced.
+    """
     image[np.all(image == old_color, axis=-1)] = new_color
     return image
 
@@ -110,6 +120,21 @@ def load_row(
     font_scale: float = 1,
     colour: tuple = (255, 255, 255),
 ):
+    """Load the image for a metadata row, optionally overlaying an annotation.
+
+    Args:
+        row (pd.Series): Metadata row with exp/inoc/file_name columns.
+        root (Path, optional): Root the image path is built under. Defaults to
+            PT_DS_SEGMENTED.
+        annotation (list, optional): Column keys whose values are drawn on the
+            image as "key:value" text. Defaults to None.
+        font_scale (float, optional): Font scale of the annotation text. Defaults to 1.
+        colour (tuple, optional): Colour of the annotation text. Defaults to
+            (255, 255, 255).
+
+    Returns:
+        np.ndarray: The loaded (and optionally annotated) image.
+    """
     image = load_image(row_to_path(row, root_path=root))
     if annotation is not None:
         cv2.putText(
@@ -142,6 +167,16 @@ def encode_image(img, format=".jpg") -> str:
 
 
 def to_mask(image: np.ndarray, mask_type: str | bool) -> np.ndarray:
+    """Coerce an image into a mask of the requested kind.
+
+    Args:
+        image (np.ndarray): Source image.
+        mask_type (str | bool): "False" returns the image unchanged; "True" keeps
+            the first channel; "binary" returns a 0/1 mask. Anything else raises.
+
+    Returns:
+        np.ndarray: The mask.
+    """
     match mask_type:
         case False:
             return image
@@ -262,20 +297,57 @@ def to_pil(image, size: tuple = None) -> Image:
 
 
 def to_cv(image, size: tuple = None):
+    """Convert a Pillow image to a numpy array, optionally resizing.
+
+    Args:
+        image (PIL.Image): Source image.
+        size (tuple, optional): Target (width, height). If None, the image is
+            not resized. Defaults to None.
+
+    Returns:
+        np.ndarray: The image as a numpy array.
+    """
     if size is not None:
         image = image.resize(size=size, resample=Image.Resampling.LANCZOS)
     return np.array(image)
 
 
 def to_uint8(image: np.ndarray) -> np.ndarray:
+    """Normalize an image to the 0-255 uint8 range.
+
+    Args:
+        image (np.ndarray): Source image of any dtype/range.
+
+    Returns:
+        np.ndarray: The image scaled to 0-255 as uint8.
+    """
     return cv2.normalize(image, None, 255, 0, cv2.NORM_MINMAX, cv2.CV_8U)
 
 
 def resize(image: np.ndarray, width: int, height: int) -> np.ndarray:
+    """Resize an image to the given width and height.
+
+    Args:
+        image (np.ndarray): Source image.
+        width (int): Target width.
+        height (int): Target height.
+
+    Returns:
+        np.ndarray: The resized image.
+    """
     return cv2.resize(image, (width, height))
 
 
 def match_size(image: np.ndarray, dst_size_image: np.ndarray) -> np.ndarray:
+    """Resize an image to the spatial size of another image.
+
+    Args:
+        image (np.ndarray): Image to resize.
+        dst_size_image (np.ndarray): Image whose height/width is used as the target.
+
+    Returns:
+        np.ndarray: The image resized to dst_size_image's shape.
+    """
     height, width = dst_size_image.shape[:2]
     return resize(image=image, width=width, height=height)
 
@@ -625,6 +697,24 @@ def resize_with_padding(
     out_height: int | None = None,
     interpolation: int = cv2.INTER_CUBIC,
 ) -> np.ndarray:
+    """Resize an image to fit max_size and pad it to a target box.
+
+    The image is first scaled so its longest side is max_size, then padded so
+    the result is at least out_height x out_width (defaulting to max_size).
+
+    Args:
+        image (np.ndarray): Source image.
+        max_size (int): Length of the longest side after the longest-max resize.
+        out_width (int, optional): Minimum output width after padding. If None,
+            max_size is used. Defaults to None.
+        out_height (int, optional): Minimum output height after padding. If None,
+            max_size is used. Defaults to None.
+        interpolation (int, optional): Interpolation for the resize. Defaults to
+            cv2.INTER_CUBIC.
+
+    Returns:
+        np.ndarray: The resized and padded image.
+    """
     return A.Compose(
         [
             A.LongestMaxSize(max_size=max_size, p=1, interpolation=interpolation),
@@ -931,6 +1021,19 @@ def get_distance_data(hull, origin, max_dist):
 
 
 def filter_contours(mask) -> dict:
+    """Reduce a mask to its single most central, largest contour.
+
+    With no contours a zero mask is returned, with one the mask is returned
+    unchanged, and with several the external contour that best combines area
+    with closeness to the image centre is kept.
+
+    Args:
+        mask (np.ndarray): Source mask.
+
+    Returns:
+        dict: A mask holding only the selected contour (zero/unchanged/new as
+            above).
+    """
     contours = get_external_contours(mask)
 
     if len(contours) == 0:
@@ -963,6 +1066,28 @@ def draw_mask(
     draw_contours: bool = True,
     contours_thickness: int = 4,
 ):
+    """Composite a mask over an image with an optional contour overlay.
+
+    The foreground keeps the masked pixels and the background fills the rest;
+    either may come from the source image or a fixed colour tuple.
+
+    Args:
+        image (np.ndarray): Source image.
+        mask (np.ndarray): Mask overlaying the image.
+        foreground_type (str | tuple, optional): Foreground source: "source" keeps
+            the masked pixels, a 3-tuple fills them with that colour. Defaults to
+            "source".
+        background_type (str | tuple, optional): Background source: "bw" is a
+            dimmed greyscale of the unmasked pixels, "source" keeps them, a
+            3-tuple fills them with that colour. Defaults to "bw".
+        draw_contours (bool, optional): Overlay the mask's contours in cycling
+            colourblind-safe colours. Defaults to True.
+        contours_thickness (int, optional): Thickness of the overlayed contours.
+            Defaults to 4.
+
+    Returns:
+        np.ndarray: The composited image.
+    """
     if len(mask.shape) > 2 and mask.shape[2] == 3:
         mask = mask[:, :, 0]
     if foreground_type == "source":
@@ -1189,6 +1314,14 @@ def get_morph_data(image, mask) -> dict:
 
 
 def get_mask(image):
+    """Build a binary mask from the brightest channel of an image.
+
+    Args:
+        image (np.ndarray): Source RGB image.
+
+    Returns:
+        np.ndarray: A binary mask (0/255) of the image's non-background pixels.
+    """
     r, g, b = cv2.split(image)
     mask = np.maximum(r, np.maximum(g, b))
     mask[mask != 0] = 255
@@ -1335,6 +1468,7 @@ class Morphologer:
         return self.process(mask=mask)
 
     def __repr__(self) -> str:
+        """Return a compact string of the morphologer's operation."""
         return f"{self.op}|ks{self.kernel_size}|pc{self.proc_count}|k{self.kernel}"
 
     def to_json(self) -> dict:
@@ -1417,9 +1551,11 @@ class Thresholder:
         self.max = max
 
     def __repr__(self) -> str:
+        """Return a compact string of the thresholder's settings."""
         return f"{self.color_space}|{self.channel}|{self.min}|{self.max}"
 
     def __str__(self) -> str:
+        """Return a human-readable string of the thresholder's settings."""
         return f"{self.color_space},{self.channel}: {self.min}->{self.max}"
 
     def to_json(self) -> dict:
@@ -1472,6 +1608,15 @@ class Thresholder:
 
 
 def get_external_contours(mask):
+    """Return the external (top-level) contours of a mask, sorted by area.
+
+    Args:
+        mask (np.ndarray): Source mask.
+
+    Returns:
+        list: The external contours sorted ascending by area, or [] when the
+            mask has no external contours.
+    """
     external_contours = []
     contours, hierarchys = cv2.findContours(
         mask, mode=cv2.RETR_TREE, method=cv2.CHAIN_APPROX_NONE
@@ -1488,6 +1633,16 @@ def get_external_contours(mask):
 
 
 def clean_mask(mask, morphologer: Morphologer):
+    """Morphologically clean a mask and keep only its largest external contour.
+
+    Args:
+        mask (np.ndarray): Source mask.
+        morphologer (Morphologer): Morphology applied to the mask first.
+
+    Returns:
+        np.ndarray: The cleaned mask (the largest contour when more than one is
+            present, otherwise the morphologed mask).
+    """
     mask = morphologer(mask)
     contours = get_external_contours(mask)
 

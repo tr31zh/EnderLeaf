@@ -320,6 +320,7 @@ def upload_model_to_logger(
     model.load_state_dict(state_dict)
 
     model.set_threshold(dataset=val_dataset, silent=log_progress is False)
+    lcl_print(f"Set threshold at: {model.threshold:.4f}", log_print_mode=LOG_PRINT_MODE)
 
     log_csv(val_dataset.to_dataframe(), "val_full", folder_name="datasets")
     lcl_print("Performing validation", log_print_mode=LOG_PRINT_MODE)
@@ -358,11 +359,16 @@ def upload_model_to_logger(
 
     test_batch, _ = val_dataset[0]
     test_batch = test_batch.unsqueeze(0)
-    signature = infer_signature(
-        model_input=test_batch.numpy(),
-        model_output=model(test_batch.to(device)).detach().cpu().numpy(),
+    log_model(
+        pytorch_model=model,
+        name="model",
+        signature=infer_signature(
+            model_input=test_batch.numpy(),
+            model_output=model(test_batch.to(device)).detach().cpu().numpy(),
+        ),
+        input_example=test_batch.to(device),
+        serialization_format="pickle",
     )
-    log_model(model, "model", signature=signature)
     mlf_logger.log_params(model.to_logger())
     mlf_logger.log_metrics(
         {k: v for k, v in eval_dict.items() if "mean" in k or "min" in k or "max" in k}
@@ -389,7 +395,11 @@ def train_model(
     arguments = locals()
     device = get_device()
     for k, v in arguments.items():
-        if isinstance(v, pd.DataFrame) or isinstance(v, pd.DataFrame):
+        if (
+            isinstance(v, pd.DataFrame)
+            or isinstance(v, pd.DataFrame)
+            or isinstance(v, list)
+        ):
             lcl_print(f"  - {k}: {len(v)}", log_print_mode=LOG_PRINT_MODE)
         else:
             lcl_print(f"  - {k}: {v}", log_print_mode=LOG_PRINT_MODE)
@@ -487,7 +497,7 @@ def train_model(
         # Train model
         lcl_print("Training model", log_print_mode=LOG_PRINT_MODE)
         trainer.run(train_loader, max_epochs=max_epochs)
-        model.set_threshold(dataset=val_dataset, silent=log_progress is False)
+        # model.set_threshold(dataset=val_dataset, silent=log_progress is False)
 
         # Upload model
         upload_model_to_logger(
