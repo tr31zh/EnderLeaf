@@ -22,7 +22,7 @@ from src.common.consts import (
     PT_DS_SEGMENTED,
 )
 from src.common.utils_file import row_to_path
-from src.common.image import get_channels, load_image, replace_color
+from src.common.image_proc import get_channels, load_image, replace_color
 
 
 def plot_image_to_ax(
@@ -84,66 +84,6 @@ def image_grid(
 
     fig.tight_layout()
     return fig
-
-
-def draw_circles(image, circles, thickness=12):
-    """Draws detected circles on the image with different colors based on their status
-
-    Args:
-        image (np.ndarray): Input image
-        circles (dict): Dictionary containing circle data:
-            - "accepted": list of (id, cx, cy, r)
-            - "discarded_position": list of (id, cx, cy, r)
-            - "discarded_accu": list of (id, cx, cy, r)
-        thickness (int, optional): Thickness of the circle lines. Defaults to 12.
-
-    Returns:
-        np.ndarray: Image with circles drawn
-    """
-    out = image.copy()
-    # Accepted discs: solid black ring at full thickness
-    for _, cx, cy, r in circles["accepted"]:
-        out = cv2.circle(out, (cx, cy), r, (0, 0, 0), thickness=thickness)
-    # Discarded for position: red ring at half thickness
-    for _, cx, cy, r in circles["discarded_position"]:
-        out = cv2.circle(out, (cx, cy), r, (255, 0, 0), thickness=thickness // 2)
-    # Discarded for accuracy: magenta ring at half thickness
-    for accu, cx, cy, r in circles["discarded_accu"]:
-        _ = cv2.circle(out, (cx, cy), r, (255, 0, 255), thickness=thickness // 2)
-    return out
-
-
-def resize_with_padding(
-    image: np.ndarray,
-    max_size: int,
-    out_width: int | None = None,
-    out_height: int | None = None,
-    interpolation: int = cv2.INTER_CUBIC,
-) -> np.ndarray:
-    """Resizes an image and adds padding to maintain aspect ratio or reach target size
-
-    Args:
-        image (np.ndarray): Source image
-        max_size (int): Maximum dimension size
-        out_width (int | None, optional): Target output width. Defaults to None.
-        out_height (int | None, optional): Target output height. Defaults to None.
-        interpolation (int, optional): Interpolation method. Defaults to cv2.INTER_CUBIC.
-
-    Returns:
-        np.ndarray: Resized and padded image
-    """
-    # Resize down to max_size, then pad up to the target (or max_size) in each axis
-    return A.Compose(
-        [
-            A.LongestMaxSize(max_size=max_size, p=1, interpolation=interpolation),
-            A.PadIfNeeded(
-                min_height=max_size if out_height is None else out_height,
-                min_width=max_size if out_width is None else out_width,
-                p=1,
-                border_mode=cv2.BORDER_CONSTANT,
-            ),
-        ]
-    )(image=image)["image"]
 
 
 def plot_focus_plotly(df, width: int = 400):
@@ -236,127 +176,6 @@ def plot_images_with_histograms(
                 )
             ax_hist.set_axis_off()
             # Show the color-channel legend only once, on the first image column
-            if idx == 0:
-                ax_hist.legend()
-
-    fig.tight_layout()
-    return fig
-
-
-def draw_marker(
-    image,
-    pos: list,
-    marker_size: int,
-    thickness: int,
-    colors: tuple,
-    marker_type=cv2.MARKER_CROSS,
-):
-    """Draw a two-layer marker (an outer and a smaller inner one) at pos.
-
-    Args:
-        image (np.ndarray): Image to draw on (copied by the first call).
-        pos (list): (x, y) location of the marker.
-        marker_size (int): Size of the outer marker; the inner one is half this.
-        thickness (int): Thickness of the outer marker; the inner one is half this.
-        colors (tuple): (outer_color, inner_color) used for the two layers.
-        marker_type (int, optional): OpenCV marker type. Defaults to
-            cv2.MARKER_CROSS.
-
-    Returns:
-        np.ndarray: The image with the two-layer marker drawn.
-    """
-    return cv2.drawMarker(
-        cv2.drawMarker(
-            image,
-            pos,
-            color=colors[0],
-            markerType=marker_type,
-            markerSize=marker_size,
-            thickness=thickness,
-        ),
-        pos,
-        color=colors[1],
-        markerType=marker_type,
-        markerSize=marker_size // 2,
-        thickness=thickness // 2,
-    )
-
-
-def draw_seeds(image, input_points, input_labels, marker_size=None, marker_thickness=4):
-    """Annotate an image with seed markers, colour-coded by label.
-
-    Label 0 (background) seeds are drawn as red tilted crosses, every other label (foreground) as green
-    squares.
-
-    Args:
-        image (np.ndarray): Image to annotate (copied before drawing).
-        input_points (list): List of (x, y) seed locations.
-        input_labels (list): Label for each seed; 0 selects the red cross marker.
-        marker_size (int, optional): Marker size. If None, it is derived from the
-            image size. Defaults to None.
-        marker_thickness (int, optional): Marker line thickness. Defaults to 4.
-
-    Returns:
-        np.ndarray: The image with the seed markers drawn.
-    """
-    image = image.copy()
-    marker_size = max(image.shape) // 50 if marker_size is None else marker_size
-
-    for seed, label in zip(input_points, input_labels):
-        image = draw_marker(
-            image=image,
-            pos=seed,
-            marker_size=marker_size,
-            thickness=marker_thickness,
-            colors=((255, 255, 255), C_CBF_RED if label == 0 else C_CBF_GREEN),
-            marker_type=cv2.MARKER_TILTED_CROSS if label == 0 else cv2.MARKER_SQUARE,
-        )
-
-    return image
-
-
-def plot_images_with_histograms(
-    images: list,
-    color_spaces: list = ["rgb"],
-    fig_height: int = 4,
-    titles: list | None = None,
-):
-    """Plot images side by side with a per-color-space channel histogram below each.
-
-    Args:
-        images (list): Images to display.
-        color_spaces (list, optional): Color spaces whose channel histograms are
-            plotted. Defaults to ["rgb"].
-        fig_height (int, optional): Height of each column. Defaults to 4.
-        titles (list, optional): Per-image titles. Defaults to None.
-
-    Returns:
-        Figure: The matplotlib figure.
-    """
-    fig = Figure(
-        figsize=(len(images) * fig_height, fig_height * (len(color_spaces) + 1))
-    )
-    axii = fig.subplots(nrows=1 + len(color_spaces), ncols=len(images))
-    for idx, image in enumerate(images):
-        ax_img = axii[0, idx] if len(images) > 1 else axii[0]
-        ax_hists = axii[1:, idx] if len(images) > 1 else axii[1:]
-
-        ax_img.imshow(image)
-        if titles is not None and len(titles) > idx:
-            ax_img.set_title(titles[idx])
-        ax_img.set_axis_off()
-
-        for ax_hist, color_space in zip(ax_hists, color_spaces):
-            for color_value, color_label, channel in zip(
-                [C_CBF_RED, C_CBF_GREEN, C_CBF_BLUE],
-                COLOR_SPACES[color_space],
-                get_channels(image=image, color_space=color_space),
-            ):
-                histr = cv2.calcHist([channel], [0], None, [256], [0, 256])
-                ax_hist.plot(
-                    histr, color=np.array(color_value) / 255, label=color_label
-                )
-            ax_hist.set_axis_off()
             if idx == 0:
                 ax_hist.legend()
 

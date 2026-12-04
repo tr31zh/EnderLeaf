@@ -163,7 +163,7 @@ def validate_file_content(path: Path | str):
         read_dataframe(path)
     elif suffix in (".png", ".jpg", ".jpeg", ".tif", ".tiff"):
         # Imported lazily to avoid a tools -> image import cycle at module load.
-        from src.common.image import load_image
+        from src.common.image_proc import load_image
 
         image = load_image(path)
         # A failed decode returns None rather than raising, so treat None as a

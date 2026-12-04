@@ -34,8 +34,9 @@ from src.common.consts import PT_TMP_CHK_IGNITE, TMP_IGNITE_CHKPT_NAME, PT_ROOT
 from src.enderprocess.ml_utils import get_device, MaeDataset
 from src.common.utils_file import write_dataframe
 from src.common.utils_train import lcl_print
-from src.common.draw import mae_demo_one_image
-from src.common.image import to_cv, concat_tile_resize
+from src.common.plotting import mae_demo_one_image
+from src.common.image_proc import to_cv
+from src.common.draw_primitives import concat_tile_resize
 from src.enderprocess.mae_models import MaskedAutoencoderViT, MaeMSELoss
 
 

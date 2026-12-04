@@ -23,14 +23,12 @@ import segmentation_models_pytorch as smp
 
 from src.common.enums import AugKind
 from src.enderprocess.ml_utils import get_augmentations, get_device
-from src.common.image import (
+from src.common.image_proc import (
     load_image as base_load_image,
-    draw_mask,
-    to_mask,
-    concat_tile_resize,
     to_uint8,
     match_size,
 )
+from src.common.draw_primitives import draw_mask, to_mask, concat_tile_resize
 
 
 def load_image(image: Path | np.ndarray, is_mask: str | bool = False) -> np.ndarray:

@@ -7,7 +7,7 @@ import cv2
 from qreader import QReader
 
 from src.common.enums import LogLevel
-from src.common.image import load_image
+from src.common.image_proc import load_image
 
 logger = logger = logging.getLogger(__name__)
 

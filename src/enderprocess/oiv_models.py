@@ -22,7 +22,7 @@ from src.common.enums import (
     get_dst_mode,
     VarMode,
 )
-from src.common.image import load_row, load_image
+from src.common.image_proc import load_row, load_image
 from src.enderprocess.ml_utils import MaskedAugmentations
 
 torch.set_float32_matmul_precision("high")

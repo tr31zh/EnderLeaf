@@ -52,7 +52,7 @@ from src.common.utils_file import (
     atomic_move,
     validate_file_content,
 )
-from src.common.image import build_color_steps
+from src.common.draw_primitives import build_color_steps
 
 # MARK: Node configuration
 # Load the node addresses from the shared configuration file. When the file is

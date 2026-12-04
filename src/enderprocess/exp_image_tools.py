@@ -13,17 +13,17 @@ import panel as pn
 
 from src.common.consts import PT_DS_SEGMENTED, PT_DS_CROPPED, COLOR_SPACES, TIME_FORMAT
 from src.common.enums import ImageMergeMethod
-from src.common.image import (
+from src.common.image_proc import (
     load_row,
     load_image,
     crop_image,
-    Rectangle,
     to_pil,
     merge_images_channels,
     get_circles,
     prepare_analysis,
-    filter_contours
+    filter_contours,
 )
+from src.common.utils_shape import Rectangle
 from src.common.utils_file import ensure_folder, write_dataframe, read_dataframe
 from src.enderprocess.exp_data_tools import fix_indexing
 from src.enderprocess.segment_leaf_disc import get_predictor, predict_mask

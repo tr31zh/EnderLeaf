@@ -31,7 +31,7 @@ from albumentations.pytorch import ToTensorV2
 
 from src.common.consts import PT_DS_SEGMENTED, IMAGENET_MEAN, IMAGENET_STD
 from src.common.enums import AugKind, PredictedVariable, VarMode
-from src.common.image import load_row
+from src.common.image_proc import load_row
 
 
 class RMSE(nn.Module):

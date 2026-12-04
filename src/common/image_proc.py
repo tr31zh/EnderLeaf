@@ -33,60 +33,12 @@ from src.common.consts import (
 from src.common.enums import ImageMergeMode, MorphOp
 from src.common.utils_shape import Rectangle, Circle
 from src.common.utils_file import row_to_path
-
-
-def scaled_rgb(mag, color_min, color_max) -> tuple:
-    """Return a tuple of integers, as used in AWT/Java plots
-
-    Args:
-        mag (int): Value to map to a color.
-        color_min (int): Minimum value (mapped to blue).
-        color_max (int): Maximum value (mapped to yellow).
-
-    Returns:
-        tuple: RGB tuple of ints in the range 0-255.
-    """
-    try:
-        x = float(mag - color_min) / (color_max - color_min)
-    except ZeroDivisionError:
-        x = 0.5  # color_max == color_min
-    blue = min((max((4 * (0.75 - x), 0.0)), 1.0))
-    red = min((max((4 * (x - 0.25), 0.0)), 1.0))
-    green = min((max((4 * math.fabs(x - 0.5) - 1.0, 0.0)), 1.0))
-    return int(red * 255), int(green * 255), int(blue * 255)
-
-
-def build_color_steps(step_count: int) -> list:
-    """Build a list of step_count different colors, from blue to yellow
-
-    Args:
-        step_count (int): Number of colors in the list.
-
-    Returns:
-        list: List of RGB tuples (see scaled_rgb).
-    """
-    if step_count <= 1:
-        return [(255, 0, 255)]
-    else:
-        return [
-            scaled_rgb(mag=i, color_min=0, color_max=step_count)
-            for i in range(step_count)
-        ]
-
-
-def replace_color(image, old_color: tuple, new_color: tuple):
-    """Replace every pixel of a colour with another.
-
-    Args:
-        image (np.ndarray): Source image (modified in place).
-        old_color (tuple): Colour to replace, matched exactly on every channel.
-        new_color (tuple): Colour to substitute.
-
-    Returns:
-        np.ndarray: The image with the colour replaced.
-    """
-    image[np.all(image == old_color, axis=-1)] = new_color
-    return image
+from src.common.draw_primitives import (
+    replace_color,
+    to_mask,
+    resize_with_padding,
+    draw_mask,
+)
 
 
 def load_image(
@@ -164,30 +116,6 @@ def encode_image(img, format=".jpg") -> str:
     if not success:
         raise ValueError("Image encoding failed")
     return base64.b64encode(encoded.tobytes()).decode("utf-8")
-
-
-def to_mask(image: np.ndarray, mask_type: str | bool) -> np.ndarray:
-    """Coerce an image into a mask of the requested kind.
-
-    Args:
-        image (np.ndarray): Source image.
-        mask_type (str | bool): "False" returns the image unchanged; "True" keeps
-            the first channel; "binary" returns a 0/1 mask. Anything else raises.
-
-    Returns:
-        np.ndarray: The mask.
-    """
-    match mask_type:
-        case False:
-            return image
-        case True:
-            return image if len(image.shape) == 2 else image[:, :, 0]
-        case "binary":
-            mask = image if len(image.shape) == 2 else image[:, :, 0]
-            mask[mask != 0] = 1
-            return mask
-        case _:
-            raise NotImplementedError(f"Unknown mask type {mask_type}")
 
 
 def get_channels(image, color_space, rgb_source: bool = True):
@@ -690,44 +618,6 @@ def crop_best_circle(
         return image
 
 
-def resize_with_padding(
-    image: np.ndarray,
-    max_size: int,
-    out_width: int | None = None,
-    out_height: int | None = None,
-    interpolation: int = cv2.INTER_CUBIC,
-) -> np.ndarray:
-    """Resize an image to fit max_size and pad it to a target box.
-
-    The image is first scaled so its longest side is max_size, then padded so
-    the result is at least out_height x out_width (defaulting to max_size).
-
-    Args:
-        image (np.ndarray): Source image.
-        max_size (int): Length of the longest side after the longest-max resize.
-        out_width (int, optional): Minimum output width after padding. If None,
-            max_size is used. Defaults to None.
-        out_height (int, optional): Minimum output height after padding. If None,
-            max_size is used. Defaults to None.
-        interpolation (int, optional): Interpolation for the resize. Defaults to
-            cv2.INTER_CUBIC.
-
-    Returns:
-        np.ndarray: The resized and padded image.
-    """
-    return A.Compose(
-        [
-            A.LongestMaxSize(max_size=max_size, p=1, interpolation=interpolation),
-            A.PadIfNeeded(
-                min_height=max_size if out_height is None else out_height,
-                min_width=max_size if out_width is None else out_width,
-                p=1,
-                border_mode=cv2.BORDER_CONSTANT,
-            ),
-        ]
-    )(image=image)["image"]
-
-
 def rotate_image(image, angle):
     """Rotates an image around its center by the given angle (degrees)
 
@@ -1056,80 +946,6 @@ def filter_contours(mask) -> dict:
                 root_contour = contour
 
         return cv2.drawContours(np.zeros_like(mask), [root_contour], 0, 255, -1)
-
-
-def draw_mask(
-    image,
-    mask,
-    foreground_type: str | tuple = "source",
-    background_type: str | tuple = "bw",
-    draw_contours: bool = True,
-    contours_thickness: int = 4,
-):
-    """Composite a mask over an image with an optional contour overlay.
-
-    The foreground keeps the masked pixels and the background fills the rest;
-    either may come from the source image or a fixed colour tuple.
-
-    Args:
-        image (np.ndarray): Source image.
-        mask (np.ndarray): Mask overlaying the image.
-        foreground_type (str | tuple, optional): Foreground source: "source" keeps
-            the masked pixels, a 3-tuple fills them with that colour. Defaults to
-            "source".
-        background_type (str | tuple, optional): Background source: "bw" is a
-            dimmed greyscale of the unmasked pixels, "source" keeps them, a
-            3-tuple fills them with that colour. Defaults to "bw".
-        draw_contours (bool, optional): Overlay the mask's contours in cycling
-            colourblind-safe colours. Defaults to True.
-        contours_thickness (int, optional): Thickness of the overlayed contours.
-            Defaults to 4.
-
-    Returns:
-        np.ndarray: The composited image.
-    """
-    if len(mask.shape) > 2 and mask.shape[2] == 3:
-        mask = mask[:, :, 0]
-    if foreground_type == "source":
-        foreground = cv2.bitwise_and(image, image, mask=mask)
-    elif isinstance(foreground_type, tuple) and len(foreground_type) == 3:
-        foreground = np.zeros_like(image)
-        foreground[mask != 0] = foreground_type
-    else:
-        raise NotImplementedError(f"Unknwon foreground:: {foreground_type}")
-
-    if background_type == "bw":
-        background = cv2.cvtColor(
-            cv2.bitwise_and(image, image, mask=255 - mask), cv2.COLOR_RGB2GRAY
-        )
-        background = background * 0.4
-        background[background > 255] = 255
-        background = cv2.merge([background, background, background]).astype(np.uint8)
-    elif background_type == "source":
-        background = image.copy()
-    elif isinstance(background_type, tuple):
-        background = np.full_like(image, background_type)
-    else:
-        raise NotImplementedError(f"Unknwon background:: {background_type}")
-    out = cv2.bitwise_or(foreground, background)
-    if draw_contours is True:
-        cur_color = 0
-        colors = [C_CBF_RED, C_CBF_GREEN, C_CBF_BLUE]
-        for cnt in cv2.findContours(
-            mask, mode=cv2.RETR_LIST, method=cv2.CHAIN_APPROX_NONE
-        )[0]:
-            out = cv2.drawContours(
-                out,
-                [cnt],
-                contourIdx=0,
-                color=colors[cur_color],
-                thickness=contours_thickness,
-            )
-            cur_color += 1
-            if cur_color > len(colors) - 1:
-                cur_color = 0
-
-    return out
 
 
 def get_masked_glcm_data(
@@ -1605,31 +1421,6 @@ class Thresholder:
             np.ndarray: Output mask
         """
         return self.threshold(image=image)
-
-
-def get_external_contours(mask):
-    """Return the external (top-level) contours of a mask, sorted by area.
-
-    Args:
-        mask (np.ndarray): Source mask.
-
-    Returns:
-        list: The external contours sorted ascending by area, or [] when the
-            mask has no external contours.
-    """
-    external_contours = []
-    contours, hierarchys = cv2.findContours(
-        mask, mode=cv2.RETR_TREE, method=cv2.CHAIN_APPROX_NONE
-    )
-    if len(contours) == 0:
-        return []
-    for cnt, hier in zip(contours, hierarchys[0]):
-        if hier[-1] == -1:
-            external_contours.append(cnt)
-    if len(external_contours) == 0:
-        return []
-    external_contours.sort(key=lambda x: cv2.contourArea(x, oriented=False))
-    return external_contours
 
 
 def clean_mask(mask, morphologer: Morphologer):

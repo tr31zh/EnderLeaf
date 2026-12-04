@@ -57,16 +57,16 @@ from src.enderleaf.socket_message import SocketMessage
 from src.enderleaf.focus_metrics import compute_focus_metric
 from src.common.utils_file import ensure_folder, write_dataframe, get_available_hd
 from src.common.utils_time import format_datetime
-from src.common.image import (
+from src.common.image_proc import (
     crop_image,
-    Rectangle,
     get_circles,
     merge_images,
-    ImageMergeMode,
     encode_image,
 )
+from src.common.utils_shape import Rectangle
+from src.common.enums import ImageMergeMode
 from src.enderleaf.qr_reader import get_qr_data, check_qr_code, empty_qr
-from src.common.draw import plot_focus_plt
+from src.common.plotting import plot_focus_plt
 
 logger = logger = logging.getLogger(__name__)
 
