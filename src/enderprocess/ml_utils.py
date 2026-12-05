@@ -35,11 +35,30 @@ from src.common.image_proc import load_row
 
 
 class RMSE(nn.Module):
+    """Mean of the per-element root of the squared error (i.e. RMSE)."""
+
     def __init__(self, *args, reduction: str = "mean", **kwargs):
+        """Create the RMSE module.
+
+        Args:
+            *args: Forwarded to the underlying ``nn.MSELoss``.
+            reduction (str, optional): Reduction mode of the squared loss.
+                Defaults to "mean".
+            **kwargs: Forwarded to the underlying ``nn.MSELoss``.
+        """
         super().__init__()
         self._mse = nn.MSELoss(reduction=reduction)
 
     def forward(self, input, target):
+        """Return the RMSE between ``input`` and ``target``.
+
+        Args:
+            input (torch.Tensor): The prediction.
+            target (torch.Tensor): The ground truth.
+
+        Returns:
+            torch.Tensor: The root mean squared error.
+        """
         return torch.sqrt(self._mse(input, target))
 
 
@@ -63,6 +82,22 @@ def get_augmentations(
     std: tuple = IMAGENET_STD,
     ignore: list[AugKind] = [],
 ):
+    """Compose an albumentations transform pipeline from requested kinds.
+
+    Args:
+        kinds (list[AugKind]): Augmentation kinds to include.
+        size (int): Resize target side length.
+        mean (tuple, optional): Normalization mean. Defaults to IMAGENET_MEAN.
+        std (tuple, optional): Normalization std. Defaults to IMAGENET_STD.
+        ignore (list[AugKind], optional): Kinds to skip. Defaults to an empty
+            list.
+
+    Returns:
+        albumentations.Compose: The composed pipeline.
+
+    Raises:
+        NotImplementedError: If a kind is not recognized.
+    """
     aug_list = []
     for kind in kinds:
         if kind in ignore:
@@ -116,6 +151,12 @@ def get_augmentations(
 
 
 class MaskedAugmentations:
+    """Augmentation pipeline that respects a leaf-disc mask.
+
+    The mask is reconstructed from black background pixels so augmentations do
+    not bleed into the background.
+    """
+
     def __init__(
         self,
         kinds: list[AugKind],
@@ -124,6 +165,16 @@ class MaskedAugmentations:
         std: tuple = IMAGENET_STD,
         use_mask: bool = True,
     ):
+        """Build the pipeline from the requested augmentation kinds.
+
+        Args:
+            kinds (list[AugKind]): Augmentation kinds to include.
+            size (int): Resize target side length.
+            mean (tuple, optional): Normalization mean. Defaults to IMAGENET_MEAN.
+            std (tuple, optional): Normalization std. Defaults to IMAGENET_STD.
+            use_mask (bool, optional): Reconstruct and apply the mask during
+                transforms. Defaults to True.
+        """
         self._kinds = kinds
         self._use_mask = use_mask
         self._resize_aug = (
@@ -139,9 +190,18 @@ class MaskedAugmentations:
         self._to_tensor_aug = ToTensorV2() if AugKind.TO_TENSOR in self._kinds else None
 
     def __call__(self, image):
+        """Apply resize, then mask-aware transform, then to-tensor.
+
+        Args:
+            image (np.ndarray): The input image.
+
+        Returns:
+            np.ndarray or torch.Tensor: The processed image.
+        """
         return self.to_tensor(self.transform(self.resize(image)))
 
     def __repr__(self) -> str:
+        """Return a newline-separated representation of the sub-pipelines."""
         return (
             repr(self._resize_aug)
             + "\n"
@@ -151,6 +211,11 @@ class MaskedAugmentations:
         )
 
     def to_dict(self) -> dict:
+        """Return a JSON-serializable description of the pipeline.
+
+        Returns:
+            dict: Pipeline configuration, suitable for saving to disk.
+        """
         return {
             "kinds": [k.value for k in self.kinds],
             "use_mask": self._use_mask,
@@ -164,10 +229,24 @@ class MaskedAugmentations:
         }
 
     def save(self, dst: Path):
+        """Serialize the pipeline config to a JSON file next to ``dst``.
+
+        Args:
+            dst (Path): Output path; its suffix is replaced with ``.json``.
+        """
         with open(dst.with_suffix(".json"), "w") as f:
             json.dump(self.to_dict(), f)
 
     def resize(self, image):
+        """Resize the image if a resize augmentation is configured.
+
+        Args:
+            image (np.ndarray): The input image.
+
+        Returns:
+            np.ndarray: The resized image, or the input unchanged when no resize
+            is configured.
+        """
         return (
             image
             if self._resize_aug is None
@@ -175,6 +254,15 @@ class MaskedAugmentations:
         )
 
     def transform(self, image):
+        """Apply the transform, optionally masking out the background.
+
+        Args:
+            image (np.ndarray): The input image.
+
+        Returns:
+            np.ndarray: The transformed image, with the background zeroed when
+            ``use_mask`` is set.
+        """
         if self._use_mask is True:
             mask = 1 - np.where(image == (0, 0, 0), (1, 1, 1), (0, 0, 0))
             augmented = self._transform_aug(image=image, mask=mask)
@@ -185,6 +273,14 @@ class MaskedAugmentations:
             return self._transform_aug(image=image)["image"]
 
     def to_tensor(self, image):
+        """Convert the image to a tensor if a to-tensor augmentation is set.
+
+        Args:
+            image (np.ndarray): The input image.
+
+        Returns:
+            np.ndarray or torch.Tensor: The tensor, or the image unchanged.
+        """
         return (
             image
             if self._to_tensor_aug is None
@@ -193,27 +289,64 @@ class MaskedAugmentations:
 
     @property
     def kinds(self) -> list:
+        """Return the list of augmentation kinds in this pipeline.
+
+        Returns:
+            list: The configured ``AugKind`` values.
+        """
         return self._kinds
 
 
 class MaeDataset(Dataset):
+    """PyTorch dataset of segmented images loaded from a metadata dataframe."""
+
     def __init__(
         self, data: pd.DataFrame, root_path: str = PT_DS_SEGMENTED, transform=None
     ):
+        """Create the dataset.
+
+        Args:
+            data (pd.DataFrame): Row metadata, one image per row.
+            root_path (str, optional): Root folder the image paths are resolved
+                against. Defaults to PT_DS_SEGMENTED.
+            transform: Optional callable applied to each opened image. Defaults to
+                None.
+        """
         self.transform = transform
         self.data = data
         self.root_path = root_path
 
     def __len__(self):
+        """Return the number of samples.
+
+        Returns:
+            int: Number of rows in the metadata.
+        """
         return len(self.data)
 
     def __getitem__(self, idx):
+        """Open and transform the image at ``idx``.
+
+        Args:
+            idx (int): Row index into the metadata.
+
+        Returns:
+            np.ndarray or torch.Tensor: The (optionally transformed) image.
+        """
         image = self.open_image(idx)
         if self.transform is not None:
             image = self.transform(image=image)["image"]
         return image
 
     def open_image(self, idx):
+        """Load the image referenced by the metadata row at ``idx``.
+
+        Args:
+            idx (int): Row index into the metadata.
+
+        Returns:
+            np.ndarray: The loaded image.
+        """
         return load_row(row=self.data.iloc[idx], root=self.root_path)
 
 
@@ -224,6 +357,18 @@ DEFAULT_COL_FILTERS = ["cl_", "glcm_"]
 def filter_columns(
     data, col_filters: list = DEFAULT_COL_FILTERS, keep_columns: list = []
 ):
+    """Select columns by prefix and an explicit keep-list.
+
+    Args:
+        data (pd.DataFrame): The source frame.
+        col_filters (list, optional): Substrings; any column containing one is
+            included. Defaults to DEFAULT_COL_FILTERS.
+        keep_columns (list, optional): Column names always kept. Defaults to an
+            empty list.
+
+    Returns:
+        pd.DataFrame: ``data`` restricted to the selected columns.
+    """
     columns = keep_columns[:]
     for prefix in col_filters:
         columns.extend([c for c in data.columns if prefix in c])
@@ -231,24 +376,25 @@ def filter_columns(
 
 
 def confidence_ellipse(x, y, n_std=1.96, size=100):
-    """
-    Get the covariance confidence ellipse of *x* and *y*.
-    Parameters
-    ----------
-    x, y : array-like, shape (n, )
-        Input data.
-    n_std : float
-        The number of standard deviations to determine the ellipse's radiuses.
-    size : int
-        Number of points defining the ellipse
-    Returns
-    -------
-    String containing an SVG path for the ellipse
+    """Return an SVG path for the covariance confidence ellipse of two series.
 
-    References (H/T)
-    ----------------
-    https://matplotlib.org/3.1.1/gallery/statistics/confidence_ellipse.html
-    https://community.plotly.com/t/arc-shape-with-path/7205/5
+    References:
+        https://matplotlib.org/3.1.1/gallery/statistics/confidence_ellipse.html
+        https://community.plotly.com/t/arc-shape-with-path/7205/5
+
+    Args:
+        x (np.ndarray): First input series.
+        y (np.ndarray): Second input series (same size as ``x``).
+        n_std (float, optional): Number of standard deviations for the ellipse
+            radii. Defaults to 1.96.
+        size (int, optional): Number of points defining the ellipse. Defaults to
+            100.
+
+    Returns:
+        str: An SVG path string for the ellipse.
+
+    Raises:
+        ValueError: If ``x`` and ``y`` differ in size.
     """
     if x.size != y.size:
         raise ValueError("x and y must be the same size")
@@ -301,6 +447,22 @@ def calc_pca(
     n_components=2,
     **kwargs,
 ):
+    """Fit a PCA model on selected, scaled columns.
+
+    Args:
+        data (pd.DataFrame): The source frame.
+        col_filters (list, optional): Column-prefix filters. Defaults to
+            DEFAULT_COL_FILTERS.
+        keep_columns (list, optional): Extra columns to keep. Defaults to an
+            empty list.
+        col_names (list, optional): Explicit columns; when None, derived from the
+            filters. Defaults to None.
+        n_components (int, optional): Number of components. Defaults to 2.
+        **kwargs: Unused; accepted for API symmetry with the other calcs.
+
+    Returns:
+        tuple: ``(data, col_names, pca, transformed_X, np.nan)``.
+    """
     if col_names is None:
         X = filter_columns(data, col_filters, keep_columns=keep_columns)
         col_names = X.columns
@@ -323,6 +485,22 @@ def calc_lda(
     col_names=None,
     n_components=None,
 ):
+    """Fit a Linear Discriminant Analysis model on selected, scaled columns.
+
+    Args:
+        data (pd.DataFrame): The source frame.
+        target (str): Column used as the class label.
+        col_filters (list, optional): Column-prefix filters. Defaults to
+            DEFAULT_COL_FILTERS.
+        keep_columns (list, optional): Extra columns to keep. Defaults to an
+            empty list.
+        col_names (list, optional): Explicit columns; when None, derived from the
+            filters. Defaults to None.
+        n_components (int, optional): Component count for LDA. Defaults to None.
+
+    Returns:
+        tuple: ``(data, col_names, lda, transformed_X, score)``.
+    """
     if col_names is None:
         X = filter_columns(data, col_filters, keep_columns=keep_columns)
         col_names = X.columns
@@ -346,6 +524,21 @@ def calc_qda(
     keep_columns: list = [],
     col_names=None,
 ):
+    """Fit a Quadratic Discriminant Analysis model on selected, scaled columns.
+
+    Args:
+        data (pd.DataFrame): The source frame.
+        target (str): Column used as the class label.
+        col_filters (list, optional): Column-prefix filters. Defaults to
+            DEFAULT_COL_FILTERS.
+        keep_columns (list, optional): Extra columns to keep. Defaults to an
+            empty list.
+        col_names (list, optional): Explicit columns; when None, derived from the
+            filters. Defaults to None.
+
+    Returns:
+        tuple: ``(data, col_names, qda, transformed_X_y, score)``.
+    """
     if col_names is None:
         X = filter_columns(data, col_filters, keep_columns=keep_columns)
         col_names = X.columns
@@ -370,6 +563,26 @@ def calc_plsr(
     n_components=2,
     **kwargs,
 ):
+    """Fit a Partial Least Squares Regression model on selected columns.
+
+    When ``split_data`` is set, the frame is split and only the validation
+    half is returned; otherwise the full frame is used.
+
+    Args:
+        data (pd.DataFrame): The source frame.
+        target (str): Column used as the regression target.
+        col_filters (list, optional): Column-prefix filters. Defaults to
+            DEFAULT_COL_FILTERS.
+        keep_columns (list, optional): Extra columns to keep. Defaults to an
+            empty list.
+        col_names (list, optional): Explicit columns; when None, derived from the
+            filters. Defaults to None.
+        n_components (int, optional): Number of PLS components. Defaults to 2.
+        **kwargs: Recognizes ``split_data`` (bool) to train on a split.
+
+    Returns:
+        tuple: ``(frame, col_names, pls, transformed_X, score)``.
+    """
     if kwargs.get("split_data", False) is True:
         train, val = train_test_split(data, test_size=0.2)
         if col_names is None:
@@ -404,6 +617,30 @@ def get_model_plot_data(
     n_components=2,
     **kwargs,
 ) -> pd.DataFrame:
+    """Build the plotting dataframe for a dimensionality-reduction model.
+
+    Args:
+        df (pd.DataFrame): The source frame.
+        model (str): One of "pca", "lda", "plsr".
+        df_cols (list): Columns to carry through to the result frame.
+        target (str | None, optional): Target column for supervised models.
+            Defaults to None.
+        col_filters (list, optional): Column-prefix filters. Defaults to
+            DEFAULT_COL_FILTERS.
+        keep_columns (list, optional): Extra columns to keep. Defaults to an
+            empty list.
+        col_names (list, optional): Explicit columns; when None, derived from the
+            filters. Defaults to None.
+        n_components (int, optional): Number of components. Defaults to 2.
+        **kwargs: Forwarded to the selected ``calc_*`` function.
+
+    Returns:
+        dict: Plot data including ``df``, ``score``, ``model``, and
+        ``columns``.
+
+    Raises:
+        NotImplementedError: If ``model`` is not recognized.
+    """
     match model.lower():
         case "pca":
             func = calc_pca
@@ -461,6 +698,22 @@ def plot_confidence_ellipses(
     ax_1_name: str = "PC1",
     ax_2_name: str = "PC2",
 ):
+    """Add per-class confidence ellipses to a figure.
+
+    Args:
+        fig (go.Figure): The figure to draw on.
+        data (pd.DataFrame): The plotting frame containing ``col_name`` and the
+            principal-component columns.
+        col_name (str): Column grouping the confidence ellipses.
+        col_index (int | None, optional): Plotly subplot column. Defaults to
+            None.
+        row_index (int | None, optional): Plotly subplot row. Defaults to None.
+        ax_1_name (str, optional): Name of the first axis. Defaults to "PC1".
+        ax_2_name (str, optional): Name of the second axis. Defaults to "PC2".
+
+    Returns:
+        go.Figure: The figure with the added shapes.
+    """
     for value, color in zip(data[col_name].unique(), px.colors.qualitative.Plotly):
         x = data[data[col_name] == value][ax_1_name]
         y = data[data[col_name] == value][ax_2_name]
@@ -487,6 +740,24 @@ def plot_scatter(
     col_names=None,
     main_col: str = "treatment",
 ):
+    """Draw per-condition scatter points (and loadings/ellipses) on a figure.
+
+    Args:
+        fig (go.Figure): The figure to draw on.
+        data (pd.DataFrame): The plotting frame.
+        draw_confidence_ellipse (bool): Whether to add confidence ellipses.
+        col (int | None, optional): Subplot column. Defaults to None.
+        row (int | None, optional): Subplot row. Defaults to None.
+        show_legend (bool, optional): Show the legend. Defaults to False.
+        pca (object, optional): Fitted PCA used to draw loadings. Defaults to
+            None.
+        col_names (list, optional): Feature names for the loadings. Defaults to
+            None.
+        main_col (str, optional): Grouping column. Defaults to "treatment".
+
+    Returns:
+        go.Figure: The figure with the added traces.
+    """
     main_cols = list(data[main_col].unique())
     marker_size = 10 if col is None else 6
 
@@ -577,6 +848,28 @@ def plot_conditions_model(
     plot_loadings: bool = False,
     draw_confidence_ellipse: bool = False,
 ):
+    """Build a (optionally faceted) PCA/LDA/PLSR scatter figure.
+
+    Args:
+        data (pd.DataFrame): The source frame.
+        pca: The fitted model providing ``explained_variance_ratio_``.
+        pca_pc (np.ndarray): The transformed coordinates to plot.
+        col_names (list): Feature names for the loadings.
+        main_col (str, optional): Grouping column. Defaults to "treatment".
+        title (str, optional): Figure title. Defaults to "PCA".
+        ncols (int, optional): Subplot columns when faceting. Defaults to 4.
+        facet_col (str, optional): Column to facet by; when None, a single plot.
+            Defaults to None.
+        width (int, optional): Figure width. Defaults to 800.
+        height (int, optional): Figure height. Defaults to None.
+        plot_loadings (bool, optional): Draw feature loadings. Defaults to
+            False.
+        draw_confidence_ellipse (bool, optional): Draw confidence ellipses.
+            Defaults to False.
+
+    Returns:
+        go.Figure: The constructed figure.
+    """
     plot_df = pd.DataFrame(
         data={
             main_col: data[main_col].astype(str),
@@ -641,6 +934,17 @@ def plot_conditions_model(
 
 
 def plot_embedding(X, y, title, idx):
+    """Plot a 2D embedding of ``X`` colored by the target ``y``.
+
+    Args:
+        X (np.ndarray): A ``(2, n)`` or ``((n, 2)``-shaped embedding matrix.
+        y (pd.Series): Target values used for coloring.
+        title (str): Plot title.
+        idx (int): Panel index, rendered as a lowercase lettered tag.
+
+    Returns:
+        plotnine object: The constructed embedding plot.
+    """
     X = MinMaxScaler().fit_transform(X)
 
     return (
@@ -657,6 +961,15 @@ def plot_embedding(X, y, title, idx):
 
 
 def plot_lda(data, target):
+    """Plot an LDA scatter colored by target, with an accuracy title.
+
+    Args:
+        data (pd.DataFrame): The source frame.
+        target (str): The target column.
+
+    Returns:
+        plotnine object: The constructed LDA plot.
+    """
     mpd = get_model_plot_data(df=data, df_cols=[target], model="lda", target=target)
     df = mpd["df"].assign(**{target: lambda x: x[target].astype(str)})
     add_ellipsies = "PC2" in df
@@ -679,6 +992,17 @@ def plot_dataset(
     selected_columns: list = PredictedVariable.annotated(),
     figure_size: tuple = (12, 8),
 ):
+    """Plot value-count histograms for a set of predicted-variable columns.
+
+    Args:
+        df (pd.DataFrame): The source frame.
+        selected_columns (list, optional): Columns (``PredictedVariable`` or
+            names) to plot. Defaults to the annotated variables.
+        figure_size (tuple, optional): Figure size. Defaults to (12, 8).
+
+    Returns:
+        plotnine object: The faceted histogram plot.
+    """
     selected_columns = [c.value for c in selected_columns]
     return (
         gg.ggplot(
@@ -719,6 +1043,20 @@ def plot_confusion_matrix(
     y_axis_label: str = "Predicted label",
     title: str = "",
 ):
+    """Plot a confusion matrix as a filled tile grid.
+
+    Args:
+        y: True labels.
+        y_pred: Predicted labels.
+        labels (list, optional): Label categories. Defaults to OIV levels.
+        x_axis_label (str, optional): X axis label. Defaults to "True label".
+        y_axis_label (str, optional): Y axis label. Defaults to
+            "Predicted label".
+        title (str, optional): Plot title. Defaults to "".
+
+    Returns:
+        plotnine object: The confusion-matrix plot.
+    """
     return (
         gg.ggplot(
             data=pd.DataFrame(
@@ -762,6 +1100,32 @@ def plot_regression_as_cm(
     true_label_mae: bool = False,
     true_label_cardinal: bool = True,
 ):
+    """Plot predicted-vs-true labels as a confusion-matrix style grid.
+
+    Args:
+        df (pd.DataFrame): Frame with ``target_var.value`` and
+            ``target_var.pred`` columns.
+        add_tiles (bool, optional): Draw background tiles. Defaults to True.
+        add_violins (bool, optional): Draw violin layers. Defaults to True.
+        violin_style (str, optional): Violin style. Defaults to "full".
+        add_jitter (bool, optional): Add a jitter layer. Defaults to True.
+        add_points (bool, optional): Add raw points. Defaults to False.
+        flip_x (bool, optional): Reverse the x ordering. Defaults to True.
+        flip_coords (bool, optional): Flip the plot coordinates. Defaults to
+            True.
+        target_var (PredictedVariable, optional): The target variable. Defaults
+            to OIV.
+        figure_size (tuple, optional): Figure size. Defaults to (8, 6).
+        error_measure (str, optional): "rmse" or "mae" for the title.
+            Defaults to "rmse".
+        rank_error (bool, optional): Compute the error on compressed values.
+            Defaults to True.
+        true_label_mae (bool, optional): Reserved flag. Defaults to False.
+        true_label_cardinal (bool, optional): Reserved flag. Defaults to True.
+
+    Returns:
+        plotnine object: The constructed plot.
+    """
     df_compressed = df.assign(
         **{
             target_var.value: target_var.transform(
@@ -876,6 +1240,20 @@ def plot_correlation(
     title: str | None = "Corrélation des variables",
     method: Literal["pearson", "kendall", "spearman"] = "pearson",
 ):
+    """Plot a correlation heatmap of the frame's columns.
+
+    Args:
+        df (pd.DataFrame): The source frame; its numeric columns are correlated.
+        text_size (int, optional): Label and axis text size. Defaults to 10.
+        figure_size (tuple[int] | None, optional): Figure size. Defaults to
+            (6, 5).
+        title (str | None, optional): Plot title. Defaults to a French caption.
+        method (Literal["pearson", "kendall", "spearman"], optional):
+            Correlation method. Defaults to "pearson".
+
+    Returns:
+        plotnine object: The correlation heatmap.
+    """
     return (
         gg.ggplot(
             data=df.corr(method=method)

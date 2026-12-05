@@ -41,6 +41,14 @@ from src.enderprocess.mae_models import MaskedAutoencoderViT, MaeMSELoss
 
 
 def score_function(engine):
+    """Return the negated loss as the checkpoint score.
+
+    Args:
+        engine: The ignite engine to read metrics from.
+
+    Returns:
+        float: The negated loss value.
+    """
     return -engine.state.metrics["loss"]
 
 
@@ -51,15 +59,45 @@ def prepare_trainer(
     demo_loader: DataLoader,
     log_progress: bool = True,
 ):
+    """Build the training and validation ignite engines for MAE.
+
+    Args:
+        model: The masked autoencoder model to train.
+        optimizer: The optimizer.
+        val_loader: Validation dataloader.
+        demo_loader (DataLoader): Demo dataloader for sample images.
+        log_progress (bool, optional): Enable progress bars. Defaults to True.
+
+    Returns:
+        tuple: The trainer and validation evaluator engines.
+    """
     lcl_print("Adding loops")
 
     device = get_device()
     f_mse_loss = MaeMSELoss()
 
     def mse_loss(pred_target, mask):
+        """Compute the masked MSE loss for a batch.
+
+        Args:
+            pred_target: A tuple of (predictions, targets).
+            mask: Binary mask of removed patches.
+
+        Returns:
+            The masked MSE loss value.
+        """
         return f_mse_loss(pred_target, mask)  # .sum(-1).mean()
 
     def train_step(engine, batch):
+        """Run a single training step.
+
+        Args:
+            engine: The ignite training engine.
+            batch: The image batch.
+
+        Returns:
+            float: The training loss value.
+        """
         model.train()
         optimizer.zero_grad()
         x = batch.to(device)
@@ -76,6 +114,15 @@ def prepare_trainer(
     RunningAverage(output_transform=lambda x: x).attach(trainer, "loss")
 
     def validation_step(engine, batch):
+        """Run a single validation step.
+
+        Args:
+            engine: The ignite validation engine.
+            batch: The image batch.
+
+        Returns:
+            tuple: The (predictions, targets) and mask.
+        """
         model.eval()
         with torch.no_grad():
             x = batch.to(device)
@@ -91,11 +138,21 @@ def prepare_trainer(
 
     @trainer.on(Events.EPOCH_COMPLETED)
     def print_trainer_logs(engine):
+        """Print the training loss after each epoch.
+
+        Args:
+            engine: The ignite training engine.
+        """
         avg_loss = engine.state.metrics["loss"]
         lcl_print(f"Trainer - Epoch[{engine.state.epoch}] -> Loss: {avg_loss:.3f}")
 
     @trainer.on(Events.EPOCH_COMPLETED)
     def log_validation_results(trainer):
+        """Run validation and log the epoch loss.
+
+        Args:
+            trainer: The training engine.
+        """
         evaluator.run(val_loader)
         metrics = evaluator.state.metrics
         lcl_print(
@@ -104,6 +161,11 @@ def prepare_trainer(
 
     @trainer.on(Events.EPOCH_COMPLETED)
     def push_sample_images(trainer):
+        """Log a sample reconstruction figure after each epoch.
+
+        Args:
+            trainer: The training engine.
+        """
         mlflow.log_figure(
             mae_demo_one_image(next(iter(demo_loader)).to(device), model),
             artifact_file=f"epoch_figures/epoch_{trainer.state.epoch}.jpg",
@@ -116,11 +178,25 @@ def prepare_trainer(
 
 
 def log_csv(df, name, folder_name):
+    """Write a dataframe to a CSV and log it as a MLflow artifact.
+
+    Args:
+        df (pd.DataFrame): The dataframe to write.
+        name (str): Base file name.
+        folder_name (str): MLflow artifact subfolder.
+    """
     write_dataframe(df=df, path=PT_TMP_CHK_IGNITE.joinpath(name + ".csv"))
     mlflow.log_artifact(PT_TMP_CHK_IGNITE.joinpath(name + ".csv"), folder_name)
 
 
 def log_list(lst, name, folder_name):
+    """Write a list of paths to a text file and log it as a MLflow artifact.
+
+    Args:
+        lst: A list of paths to log.
+        name (str): Base file name.
+        folder_name (str): MLflow artifact subfolder.
+    """
     with open(PT_TMP_CHK_IGNITE.joinpath(name + ".txt"), "w") as outfile:
         outfile.write("\n".join([str(l.relative_to(PT_ROOT)) for l in lst]))
     mlflow.log_artifact(PT_TMP_CHK_IGNITE.joinpath(name + ".txt"), folder_name)
@@ -136,6 +212,21 @@ def add_logger(
     evaluator,
     target_exp: str,
 ):
+    """Create and attach the MLflow logger to the engines.
+
+    Args:
+        trainer: The training engine.
+        logged_params: Experiment parameters to log.
+        optimizer: The optimizer.
+        train_dataset: Training dataset.
+        val_dataset: Validation dataset.
+        demo_dataset: Demo dataset.
+        evaluator: The validation evaluator.
+        target_exp (str): The target experiment name.
+
+    Returns:
+        MLflowLogger: The configured MLflow logger.
+    """
     lcl_print("Creating logger")
     # Set experiment
     mlflow.set_experiment(target_exp)
@@ -188,6 +279,11 @@ def add_logger(
     # Log learning rate
     @trainer.on(Events.ITERATION_COMPLETED)
     def log_learning_rate(engine):
+        """Log the current learning rate after each iteration.
+
+        Args:
+            engine: The ignite training engine.
+        """
         mlflow.log_metric(
             key="learning_rate",
             value=optimizer.param_groups[0]["lr"],
@@ -200,6 +296,16 @@ def add_logger(
 def upload_model_to_logger(
     model, mlf_logger, val, val_dataset, log_progress: bool = True
 ):
+    """Upload the trained model and its signature to MLflow.
+
+    Args:
+        model: The trained model.
+        mlf_logger (MLflowLogger): The MLflow logger.
+        val: Validation dataframe.
+        val_dataset: Validation dataset.
+        log_progress (bool, optional): Enable progress feedback.
+            Defaults to True.
+    """
     lcl_print("Uploading model")
     state_dict = torch.load(PT_TMP_CHK_IGNITE.joinpath(TMP_IGNITE_CHKPT_NAME))
     model.load_state_dict(state_dict)
@@ -219,6 +325,14 @@ def upload_model_to_logger(
 
 
 def get_model(run_id) -> MaskedAutoencoderViT:
+    """Load a trained MAE model from a MLflow run.
+
+    Args:
+        run_id: The MLflow run id.
+
+    Returns:
+        MaskedAutoencoderViT: The loaded model.
+    """
     return mlflow.pytorch.load_model(f"runs:/{run_id}/model")
 
 
@@ -250,6 +364,51 @@ def train_model(
     target_exp: str = "MAE_VIT",
     demo_count: int = 10,
 ):
+    """Train a masked autoencoder model and log the run to MLflow.
+
+    Args:
+        batch_size (int): Batch size for training and validation.
+        max_epochs (int): Maximum number of training epochs.
+        data (pd.DataFrame): The dataset to train on.
+        learning_rate (float, optional): Optimizer learning rate.
+            Defaults to 1.5e-4.
+        img_size (int, optional): Input image size. Defaults to 224.
+        patch_size (int, optional): Patch size. Defaults to 16.
+        in_chans (int, optional): Input channels. Defaults to 3.
+        embed_dim (int, optional): Encoder embedding dimension.
+            Defaults to 1024.
+        depth (int, optional): Encoder depth. Defaults to 24.
+        num_heads (int, optional): Encoder attention heads. Defaults to 16.
+        decoder_embed_dim (int, optional): Decoder embedding dimension.
+            Defaults to 512.
+        decoder_depth (int, optional): Decoder depth. Defaults to 8.
+        decoder_num_heads (int, optional): Decoder attention heads.
+            Defaults to 16.
+        mlp_ratio (float, optional): MLP hidden ratio. Defaults to 4.0.
+        norm_layer (callable, optional): Normalization layer.
+            Defaults to nn.LayerNorm.
+        norm_pix_loss (bool, optional): Normalize pixel targets.
+            Defaults to False.
+        model_run_id (str | None, optional): Resume from a run id.
+            Defaults to None.
+        early_stoper_patience (int, optional): Early-stopping patience.
+            Defaults to 10.
+        early_stoper_min_delta (float, optional): Early-stopping min delta.
+            Defaults to 0.
+        lr_scheduler_step (int, optional): LR scheduler step. Use -1 to disable.
+            Defaults to -1.
+        lr_scheduler_gamma (float, optional): LR scheduler gamma.
+            Defaults to 0.9.
+        log_progress (bool, optional): Enable progress bars. Defaults to True.
+        upload_model (bool, optional): Upload the model to MLflow.
+            Defaults to True.
+        model_mode (str, optional): Model mode. Defaults to "vae".
+        target_exp (str, optional): Target experiment name. Defaults to "MAE_VIT".
+        demo_count (int, optional): Number of demo samples. Defaults to 10.
+
+    Returns:
+        str: The MLflow run id.
+    """
     arguments = locals()
     device = get_device()
     lcl_print("Train arguments:")

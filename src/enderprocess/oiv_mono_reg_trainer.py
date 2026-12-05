@@ -54,11 +54,17 @@ LOG_PRINT_MODE = LogPrintMode.PRINT
 
 
 class IndividualRmse(Metric):
+    """Per-dimension root mean squared error metric."""
 
     _state_dict_all_req_keys = ("_sum_of_squared_errors", "_num_examples")
 
     @reinit__is_reduced
     def update(self, output: Sequence[torch.Tensor]) -> None:
+        """Accumulate squared errors for a batch.
+
+        Args:
+            output (Sequence[torch.Tensor]): The (predictions, targets) tensors.
+        """
         y_pred, y = output[0].detach(), output[1].detach()
         squared_errors = torch.pow(y_pred - y.view_as(y_pred), 2)
         batch_sum = torch.sum(squared_errors, dim=0).to(self._device)
@@ -69,20 +75,42 @@ class IndividualRmse(Metric):
 
     @sync_all_reduce("_sum_of_squared_errors", "_num_examples")
     def compute(self):
+        """Compute the per-dimension RMSE.
+
+        Returns:
+            torch.Tensor: The RMSE per output dimension.
+        """
         # Calculate RMSE for each dimension separately
         return torch.sqrt(self._sum_of_squared_errors / self._num_examples)
 
     @reinit__is_reduced
     def reset(self) -> None:
+        """Reset the accumulated state."""
         self._sum_of_squared_errors = None
         self._num_examples = 0
 
 
 def raw_score_function(engine):
+    """Return the current RMSE as the checkpoint score.
+
+    Args:
+        engine: The ignite engine to read metrics from.
+
+    Returns:
+        float: The current RMSE metric value.
+    """
     return engine.state.metrics["rmse"]
 
 
 def invert_score_function(engine):
+    """Return the negated RMSE as the checkpoint score.
+
+    Args:
+        engine: The ignite engine to read metrics from.
+
+    Returns:
+        float: The negated RMSE metric value.
+    """
     return -engine.state.metrics["rmse"]
 
 
@@ -94,12 +122,34 @@ def prepare_trainer(
     log_progress: bool,
     device: str,
 ):
+    """Build the training and validation ignite engines for monotonic OIV.
+
+    Args:
+        model (OivModel): The model to train.
+        optimizer: The optimizer.
+        val_loader: Validation dataloader.
+        log_interval (int): Logging interval in iterations.
+        log_progress (bool): Whether to show progress bars.
+        device (str): Target device.
+
+    Returns:
+        tuple: The trainer and validation evaluator engines.
+    """
     lcl_print("Adding loops...")
 
     criterion = torch.nn.MSELoss()
     val_metrics = {"rmse": RootMeanSquaredError(), "mse": MeanSquaredError()}
 
     def train_step(engine, batch):
+        """Run a single training step.
+
+        Args:
+            engine: The ignite training engine.
+            batch: The image and label batch.
+
+        Returns:
+            float: The training loss value.
+        """
         model.train()
         optimizer.zero_grad()
         x, y = batch["image"].to(device), batch["label"].to(device)
@@ -115,6 +165,15 @@ def prepare_trainer(
     RunningAverage(output_transform=lambda x: x).attach(trainer, "loss")
 
     def validation_step(engine, batch):
+        """Run a single validation step.
+
+        Args:
+            engine: The ignite validation engine.
+            batch: The image and label batch.
+
+        Returns:
+            tuple: The predictions and targets.
+        """
         model.eval()
         with torch.no_grad():
             x, y = batch["image"].to(device), batch["label"].to(device)
@@ -133,6 +192,11 @@ def prepare_trainer(
 
         @trainer.on(Events.ITERATION_COMPLETED(every=log_interval))
         def log_training_loss(engine):
+            """Log the training loss every log_interval iterations.
+
+            Args:
+                engine: The ignite training engine.
+            """
             lcl_print(
                 f"Epoch[{engine.state.epoch}], Iter[{engine.state.iteration}] Loss: {engine.state.output:.3f}",
                 log_print_mode=LOG_PRINT_MODE,
@@ -140,6 +204,11 @@ def prepare_trainer(
 
     @trainer.on(Events.EPOCH_COMPLETED)
     def log_validation_results(trainer):
+        """Run validation and log the epoch metrics.
+
+        Args:
+            trainer: The training engine.
+        """
         val_evaluator.run(val_loader)
         val_string = "Validation"
         val_string += f" results [Epoch:{trainer.state.epoch}] Metrics: "
@@ -156,11 +225,25 @@ def prepare_trainer(
 
 
 def log_csv(df, name, folder_name):
+    """Write a dataframe to a CSV and log it as a MLflow artifact.
+
+    Args:
+        df (pd.DataFrame): The dataframe to write.
+        name (str): Base file name.
+        folder_name (str): MLflow artifact subfolder.
+    """
     write_dataframe(df=df, path=PT_TMP_CHK_IGNITE.joinpath(name + ".csv"))
     mlflow.log_artifact(PT_TMP_CHK_IGNITE.joinpath(name + ".csv"), folder_name)
 
 
 def log_list(lst, name, folder_name):
+    """Write a list of paths to a text file and log it as a MLflow artifact.
+
+    Args:
+        lst: A list of paths to log.
+        name (str): Base file name.
+        folder_name (str): MLflow artifact subfolder.
+    """
     with open(PT_TMP_CHK_IGNITE.joinpath(name + ".txt"), "w") as outfile:
         outfile.write("\n".join([str(l.relative_to(PT_ROOT)) for l in lst]))
     mlflow.log_artifact(PT_TMP_CHK_IGNITE.joinpath(name + ".txt"), folder_name)
@@ -177,6 +260,22 @@ def add_logger(
     val_dataset: OivDataset,
     evaluator,
 ):
+    """Create and attach the MLflow logger to the engines.
+
+    Args:
+        model: The OivModel being trained.
+        trainer: The training engine.
+        logged_params: Experiment parameters to log.
+        optimizer: The optimizer.
+        train (pd.DataFrame): Training dataframe.
+        train_dataset (OivDataset): Training dataset.
+        val (pd.DataFrame): Validation dataframe.
+        val_dataset (OivDataset): Validation dataset.
+        evaluator: The validation evaluator.
+
+    Returns:
+        MLflowLogger: The configured MLflow logger.
+    """
     lcl_print("Creating logger...", log_print_mode=LOG_PRINT_MODE)
     # Set experiment
     mlflow.set_experiment(
@@ -194,6 +293,14 @@ def add_logger(
 
     # Log Augmetations
     def extract_augs(aug_compose):
+        """Return the list of transforms of an augmentation compose.
+
+        Args:
+            aug_compose: An albumentations Compose.
+
+        Returns:
+            list: The list of transforms.
+        """
         return [t for t in aug_compose]
 
     for dataset, name in zip([train_dataset, val_dataset], ["train", "val"]):
@@ -233,6 +340,11 @@ def add_logger(
     # Log learning rate
     @trainer.on(Events.ITERATION_COMPLETED)
     def log_learning_rate(engine):
+        """Log the current learning rate after each iteration.
+
+        Args:
+            engine: The ignite training engine.
+        """
         mlflow.log_metric(
             key="learning_rate",
             value=optimizer.param_groups[0]["lr"],
@@ -245,6 +357,15 @@ def add_logger(
 def upload_model_to_logger(
     model: OivModel, val: pd.DataFrame, val_dataset, batch_size: int, device: str
 ):
+    """Evaluate the model and upload it, predictions, and signature to MLflow.
+
+    Args:
+        model (OivModel): The trained model.
+        val (pd.DataFrame): Validation dataframe.
+        val_dataset: Validation dataset.
+        batch_size (int): Batch size for prediction.
+        device (str): Target device.
+    """
     lcl_print("Uploading model...", log_print_mode=LOG_PRINT_MODE)
 
     # Load best model
@@ -272,6 +393,14 @@ def upload_model_to_logger(
 
 
 def get_model(run_id) -> OivModel:
+    """Load a trained OIV model from a MLflow run.
+
+    Args:
+        run_id: The MLflow run id.
+
+    Returns:
+        OivModel: The loaded model.
+    """
     return mlflow.pytorch.load_model(f"runs:/{run_id}/model")
 
 
@@ -294,6 +423,41 @@ def train_model(
     sample_count: int | None = None,
     device: str | None = None,
 ):
+    """Train a monotonic OIV regression model and log the run to MLflow.
+
+    Args:
+        batch_size (int): Batch size for training and validation.
+        max_epochs (int): Maximum number of training epochs.
+        data (pd.DataFrame): The dataset to train on.
+        backbone (ModelBackbone, optional): Model backbone.
+            Defaults to SWIN_T_224.
+        log_interval (int, optional): Logging interval in iterations.
+            Defaults to 20.
+        learning_rate (float, optional): Optimizer learning rate.
+            Defaults to 1.5e-4.
+        model_run_id (str | None, optional): Resume from a run id.
+            Defaults to None.
+        early_stoper_patience (int, optional): Early-stopping patience.
+            Defaults to 4.
+        early_stoper_threshold (float, optional): Early-stopping threshold.
+            Defaults to 0.01.
+        lr_scheduler_step (int, optional): LR scheduler step. Use -1 to disable.
+            Defaults to -1.
+        lr_scheduler_gamma (float, optional): LR scheduler gamma.
+            Defaults to 0.9.
+        log_progress (bool, optional): Enable progress bars. Defaults to True.
+        upload_model (bool, optional): Upload the model to MLflow.
+            Defaults to True.
+        target_exp (str, optional): Target experiment name. Defaults to "OIV".
+        stratify_column (str, optional): Column used for stratified split.
+            Defaults to "strat_col".
+        sample_count (int | None, optional): Sample a subset of the data.
+            Defaults to None.
+        device (str | None, optional): Target device. Auto-detected if None.
+
+    Returns:
+        str: The MLflow run id.
+    """
     arguments = locals()
     device = get_device() if device is None else device
     lcl_print("Train arguments:", log_print_mode=LOG_PRINT_MODE)

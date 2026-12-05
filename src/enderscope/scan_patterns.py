@@ -9,10 +9,28 @@ from src.enderscope.bed import bed
 
 
 def raster(cols=4, rows=3):
+    """Generate a left-to-right, top-to-bottom raster scan path.
+
+    Args:
+        cols (int, optional): Number of columns per row. Defaults to 4.
+        rows (int, optional): Number of rows. Defaults to 3.
+
+    Returns:
+        np.ndarray: ``(rows * cols, 2)`` array of ``(x, y)`` positions.
+    """
     return np.array(list((x, y) for y in range(rows) for x in range(cols)))
 
 
 def snake(cols=4, rows=3):
+    """Generate a snake (boustrophedon) scan path that alternates direction per row.
+
+    Args:
+        cols (int, optional): Number of columns per row. Defaults to 4.
+        rows (int, optional): Number of rows. Defaults to 3.
+
+    Returns:
+        np.ndarray: ``(rows * cols, 2)`` array of ``(x, y)`` positions.
+    """
     return np.array(
         list(
             (x, y)
@@ -27,6 +45,17 @@ def snake(cols=4, rows=3):
 
 
 def rnd_mvt(num_points=10, seed=1):
+    """Generate a reproducible set of random positions within a fixed square.
+
+    Args:
+        num_points (int, optional): Number of random points to generate.
+            Defaults to 10.
+        seed (int, optional): Random seed for reproducibility. Defaults to 1.
+
+    Returns:
+        np.ndarray: ``(num_points, 2)`` array of uniformly distributed
+        ``(x, y)`` positions in the ``[0, 180] x [0, 180]`` range.
+    """
     x_min, x_max = 0, 180  # Range for x values
     y_min, y_max = 0, 180  # Range for y values
     np.random.seed(seed)
@@ -39,6 +68,16 @@ def rnd_mvt(num_points=10, seed=1):
 
 
 def spiral(num_points=50):
+    """Generate a square-spiral scan path starting from the origin.
+
+    Args:
+        num_points (int, optional): Number of points in the spiral.
+            Defaults to 50.
+
+    Returns:
+        np.ndarray: ``(num_points, 2)`` array of ``(x, y)`` positions tracing
+        an outward square spiral.
+    """
     directions = np.array([[1, 0], [0, 1], [-1, 0], [0, -1]])
     d = 0
     i = 1
@@ -61,6 +100,21 @@ def plot_path(
     selected_rectangles: list | None = None,
     circle_diam: float | None = None,
 ):
+    """Plot a scan path on the current Matplotlib axes over a bed outline.
+
+    Args:
+        path (np.ndarray, optional): ``(N, 2)`` array of ``(x, y)`` positions.
+            Defaults to a single origin point.
+        labels (bool, optional): Whether to label each point with its index.
+            Defaults to True.
+        field (tuple, optional): ``(width, height)`` of the sampling field
+            drawn at each point. Defaults to (10, 10).
+        title (str, optional): Figure title. Defaults to "Path preview".
+        selected_rectangles (list | None, optional): Indices whose sampling
+            fields are emphasized. ``None`` emphasizes all. Defaults to None.
+        circle_diam (float | None, optional): Diameter of a circle drawn at each
+            point; ``None`` draws no circle. Defaults to None.
+    """
     x = path[:, 0]
     y = path[:, 1]
     field = Rectangle((0, 0), field[0], field[1])
@@ -117,6 +171,12 @@ def plot_path(
 
 
 def plot_height(ax, z: float = 0):
+    """Draw a single vertical bar showing the current Z height.
+
+    Args:
+        ax (matplotlib.axes.Axes): Axes to draw the height bar on.
+        z (float, optional): Current Z value to display. Defaults to 0.
+    """
     ax.bar(["z"], [z], width=0.5)
     ax.set_ylim(bed.z_min, bed.z_max)
     ax.set_yticks([])
@@ -129,6 +189,22 @@ def plot_path_status(
     highlighted_indexes: int | list | None = None,
     z: float = 0,
 ):
+    """Render a path-status figure with a path plot and a height gauge.
+
+    Args:
+        path (np.ndarray | None, optional): ``(N, 2)`` array of ``(x, y)``
+            positions to plot; ``None`` yields an empty path. Defaults to None.
+        title (str, optional): Title for the path axes. Defaults to
+            "Path status".
+        circle_diam (float | None, optional): Diameter of a circle drawn at each
+            point; ``None`` draws no circle. Defaults to None.
+        highlighted_indexes (int | list | None, optional): Index or indices to
+            highlight on the path. Defaults to None.
+        z (float, optional): Current Z height shown in the gauge. Defaults to 0.
+
+    Returns:
+        matplotlib.figure.Figure: The constructed figure.
+    """
     fig = Figure(figsize=(4.8, 4))
     ax_path, ax_height = fig.subplots(nrows=1, ncols=2, width_ratios=(0.9, 0.1))
     plot_height(ax_height, z)
@@ -188,6 +264,23 @@ def plot_discs_status(
     circle_diam: float = 17,
     z: float = 0,
 ):
+    """Render a disc-status figure color-coding good, bad, and highlighted discs.
+
+    Args:
+        path (np.ndarray): ``(N, 2)`` array of ``(x, y)`` positions.
+        good_discs (list): Indices of discs considered good.
+        bad_discs (list): Indices of discs considered bad.
+        highlighted_indexes (list, optional): Indices emphasized in blue.
+            Defaults to an empty list.
+        title (str, optional): Title for the path axes. Defaults to
+            "Disc status".
+        circle_diam (float, optional): Diameter of the disc circle. Defaults to
+            17.
+        z (float, optional): Current Z height shown in the gauge. Defaults to 0.
+
+    Returns:
+        matplotlib.figure.Figure: The constructed figure.
+    """
     fig = Figure(figsize=(4.8, 4))
     ax_path, ax_height = fig.subplots(nrows=1, ncols=2, width_ratios=(0.9, 0.1))
     plot_height(ax_height, z)
@@ -236,6 +329,15 @@ def plot_discs_status(
 
 
 def get_extremes(positions):
+    """Return the four corner extremes of a set of positions, sorted by Y.
+
+    Args:
+        positions (iterable): Iterable of ``(x, y)`` pairs.
+
+    Returns:
+        list: Four pandas rows — the minimum-X point (lowest Y), minimum-X point
+        (highest Y), maximum-X point (highest Y), and maximum-X point (lowest Y).
+    """
     df_pos = pd.DataFrame(positions, columns=["x", "y"])
     df_min_x = df_pos[df_pos.x == df_pos.x.min()].sort_values("y")
     df_max_x = df_pos[df_pos.x == df_pos.x.max()].sort_values("y")

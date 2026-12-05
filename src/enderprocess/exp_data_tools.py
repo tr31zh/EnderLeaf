@@ -14,6 +14,8 @@ from src.common.plotting import plot_rejected_hist
 
 @dataclass
 class ExperiemntData:
+    """Holds the data and intermediate results of one experiment import."""
+
     extracted_csvs_data: pd.DataFrame
     csv_files: list
     df_raw_merged: pd.DataFrame
@@ -22,9 +24,19 @@ class ExperiemntData:
     result: pd.DataFrame
 
     def plot_result(self):
+        """Plot the per-sheet import outcome as a rejected histogram.
+
+        Returns:
+            The rejected histogram figure.
+        """
         return plot_rejected_hist(self.extracted_csvs_data)
 
     def show_inconsistencies_count(self):
+        """Return a count of each inconsistency type across the raw data.
+
+        Returns:
+            pd.DataFrame: The per-type inconsistency counts.
+        """
         cols = [
             "sporulation_oob",
             "sporulation_ds_inc",
@@ -50,16 +62,31 @@ class ExperiemntData:
         )
 
     def save_result(self, path: Path):
+        """Write the result dataframe to a path.
+
+        Args:
+            path (Path): Destination CSV path.
+
+        Returns:
+            The path the dataframe was written to.
+        """
         return write_dataframe(df=self.result, path=path)
 
 
 @dataclass
 class ImageExpData:
+    """Holds the annotation and image dataframes for an experiment."""
+
     annotations: pd.DataFrame
     annotated_images: pd.DataFrame
     all_images: pd.DataFrame
 
     def errors(self):
+        """Return annotation rows with duplicate leaf ids, for inspection.
+
+        Returns:
+            pd.DataFrame: The duplicate-leaf annotation rows.
+        """
         df_errors = pd.DataFrame(
             self.annotations[
                 [
@@ -89,12 +116,31 @@ class ImageExpData:
 
 
 def fix_indexing(df) -> pd.DataFrame:
+    """Swap the raw ``row``/``col`` metadata (EnderLeaf stores them reversed).
+    Issue fixed. Function kept for compatibility with older data.
+
+    Args:
+        df: The raw metadata dataframe.
+
+    Returns:
+        pd.DataFrame: The dataframe with ``row``/``col`` swapped.
+    """
     row = df.col
     col = df.row
     return df.assign(col=col, row=row)
 
 
 def check_list_in_list(required_columns, available_columns):
+    """Check that required columns are all present in a column set.
+
+    Args:
+        required_columns: The columns that must be present.
+        available_columns: The columns that are available.
+
+    Returns:
+        bool | list: True when all required columns are present, otherwise the
+        list of missing columns.
+    """
     failures = []
     for rc in required_columns:
         if rc not in available_columns:
@@ -104,6 +150,14 @@ def check_list_in_list(required_columns, available_columns):
 
 
 def get_common_columns(csv_files):
+    """Return the common columns across CSV files, ordered by priority.
+
+    Args:
+        csv_files: A list of CSV file paths.
+
+    Returns:
+        list: The ordered list of common columns.
+    """
     common_columns = set(read_dataframe(csv_files[0]).columns.to_list())
     columns_occ = {}
     for filepath in csv_files:
@@ -143,6 +197,14 @@ def get_common_columns(csv_files):
 
 
 def _lower_dataframe(df: pd.DataFrame):
+    """Normalize and lower-case a dataframe's columns for merging.
+
+    Args:
+        df (pd.DataFrame): The dataframe to normalize.
+
+    Returns:
+        pd.DataFrame | str: The normalized dataframe, or an error string.
+    """
     try:
         df.columns = (
             df.columns.str.lower()
@@ -207,6 +269,14 @@ consistency_checks_list = [
 
 
 def consistency_checks(df_src):
+    """Return boolean masks flagging each consistency check's failing rows.
+
+    Args:
+        df_src: The raw merged dataframe to check.
+
+    Returns:
+        dict: A mapping of check name to a boolean Series.
+    """
     return {
         "sporulation_oob": df_src.sporulation.isin([0, 1]),
         "sporulation_ds_inc": (
@@ -242,6 +312,14 @@ def consistency_checks(df_src):
 
 
 def get_inconsistencies(df_source) -> pd.DataFrame:
+    """Return the rows failing any consistency check, labelled by cause.
+
+    Args:
+        df_source: The raw merged dataframe to check.
+
+    Returns:
+        pd.DataFrame: The inconsistent rows with a ``because`` column.
+    """
     return pd.concat(
         [
             df_source[~v].assign(because=k)
@@ -251,6 +329,14 @@ def get_inconsistencies(df_source) -> pd.DataFrame:
 
 
 def build_inconsistencies_dataframe(df_source) -> pd.DataFrame:
+    """Aggregate inconsistency counts per experiment and sheet.
+
+    Args:
+        df_source: The raw merged dataframe to check.
+
+    Returns:
+        pd.DataFrame: Per-experiment/sheet inconsistency counts.
+    """
     df_inconsistent = (
         get_inconsistencies(df_source)[["experiment", "sheet", "because"]]
         .sort_values(["experiment", "sheet", "because"])
@@ -290,6 +376,14 @@ def build_inconsistencies_dataframe(df_source) -> pd.DataFrame:
 
 
 def clean_merged_dataframe(df_source):
+    """Return the rows passing all consistency checks, with typed columns.
+
+    Args:
+        df_source: The raw merged dataframe to clean.
+
+    Returns:
+        pd.DataFrame: The cleaned, de-duplicated dataframe.
+    """
     checks = consistency_checks(df_src=df_source)
     return (
         df_source[
@@ -327,6 +421,18 @@ def get_sheet_result(
     comment="success",
     csv_file_name=np.nan,
 ):
+    """Build a one-row result record for a sheet import.
+
+    Args:
+        file: The source file.
+        sheet: The sheet name.
+        outcome: Whether the import succeeded.
+        comment (str, optional): Status comment. Defaults to "success".
+        csv_file_name (optional): The written CSV file name. Defaults to NaN.
+
+    Returns:
+        pd.DataFrame: A one-row result record.
+    """
     return pd.DataFrame(
         data={
             "file_name": [file.name],
@@ -339,6 +445,17 @@ def get_sheet_result(
 
 
 def handle_sheet(excel_file, sheet_name: str, excel_file_path, path_to_csvs: Path):
+    """Extract and write the data of one Excel sheet to a CSV.
+
+    Args:
+        excel_file: The open Excel file handle.
+        sheet_name (str): The sheet to process.
+        excel_file_path: Path to the source Excel file.
+        path_to_csvs (Path): Folder to write the CSV to.
+
+    Returns:
+        pd.DataFrame: A one-row result record for the sheet.
+    """
     exp_name = excel_file_path.stem
     csv_file_name = f"{exp_name}_{sheet_name}.csv"
 
@@ -424,6 +541,15 @@ def handle_sheet(excel_file, sheet_name: str, excel_file_path, path_to_csvs: Pat
 
 
 def handle_excel(file_path: Path, path_to_csvs: Path):
+    """Process every sheet of an Excel file into CSVs and a result record.
+
+    Args:
+        file_path (Path): Path to the Excel file.
+        path_to_csvs (Path): Folder to write the CSVs to.
+
+    Returns:
+        pd.DataFrame: A result record per sheet, or a failure record.
+    """
     try:
         excel_file = pd.ExcelFile(file_path)
         return pd.concat(
@@ -447,6 +573,16 @@ def handle_excel(file_path: Path, path_to_csvs: Path):
 
 
 def build_raw_merged(lcl_csv_files: list, exclude_pattern: str | None = None):
+    """Concatenate CSVs on their common columns into one raw dataframe.
+
+    Args:
+        lcl_csv_files (list): CSV file paths to merge.
+        exclude_pattern (str | None, optional): Skip files whose stem contains
+            this pattern. Defaults to None.
+
+    Returns:
+        pd.DataFrame: The raw merged dataframe.
+    """
     common_columns = get_common_columns(lcl_csv_files)
     return pd.concat(
         [
@@ -458,6 +594,15 @@ def build_raw_merged(lcl_csv_files: list, exclude_pattern: str | None = None):
 
 
 def handle_experiment(src_path, dst_path: Path) -> ExperiemntData:
+    """Import every Excel sheet of an experiment into an ExperiemntData.
+
+    Args:
+        src_path: Folder of Excel files to import.
+        dst_path (Path): Folder to write the extracted CSVs to.
+
+    Returns:
+        ExperiemntData: The aggregated import result.
+    """
     df_result = pd.concat(
         handle_excel(lef, path_to_csvs=dst_path)
         for lef in tqdm(list(src_path.rglob("*.xlsx")), desc="Filtering Escel sheets")
@@ -497,6 +642,17 @@ def handle_experiment(src_path, dst_path: Path) -> ExperiemntData:
 
 
 def sample_on_q(df: pd.DataFrame, sample_column: str, q: int, n: int) -> pd.DataFrame:
+    """Sample ``n`` rows across ``q`` quantiles of a column, plus extremes.
+
+    Args:
+        df (pd.DataFrame): The dataframe to sample.
+        sample_column (str): Column to split into quantiles.
+        q (int): Number of quantile bins.
+        n (int): Target sample size.
+
+    Returns:
+        pd.DataFrame: The sampled rows with a ``quantile`` column.
+    """
     df_ = df.copy()
     q_count = n // (q + 1)
     q_rest = (n - (q_count * q)) // 2
@@ -535,6 +691,17 @@ def sample_on_q(df: pd.DataFrame, sample_column: str, q: int, n: int) -> pd.Data
 
 
 def sample_dataframe(df, sample_column, sample_count, sort_column):
+    """Sample a dataframe by count, quantile, or sort order.
+
+    Args:
+        df: The dataframe to sample.
+        sample_column: Column to balance samples across.
+        sample_count: Target sample size.
+        sort_column: Column to sort the sample by.
+
+    Returns:
+        pd.DataFrame: The sampled dataframe.
+    """
     df_ = df.copy()
     if sample_column is None:
         if df_.shape[0] > sample_count:
@@ -562,6 +729,15 @@ def sample_dataframe(df, sample_column, sample_count, sort_column):
 
 
 def add_leaf_id(df, col_name: str = "leaf_id"):
+    """Build the ``leaf_id`` key for each row of a dataframe.
+
+    Args:
+        df: The dataframe to augment.
+        col_name (str, optional): Target column name. Defaults to "leaf_id".
+
+    Returns:
+        pd.DataFrame: The dataframe with the ``leaf_id`` column added.
+    """
     return df.assign(
         **{
             col_name: lambda x: x.exp.astype(str).str.replace("exp", "E", case=False)
@@ -584,6 +760,19 @@ def merge_data(
     exp_name: str,
     path_to_exp_data: Path | None = None,
 ):
+    """Merge annotations and image metadata into an ImageExpData.
+
+    Args:
+        path_to_annotations (Path): Path to the annotations CSV.
+        path_to_image_data (Path): Path to the image metadata CSV.
+        fix_indexing (bool): Swap the raw ``row``/``col`` metadata.
+        exp_name (str): The experiment name to filter image data by.
+        path_to_exp_data (Path | None, optional): Optional experiment data
+            CSV to merge plate/row/col info. Defaults to None.
+
+    Returns:
+        ImageExpData: The merged annotations and image data.
+    """
     df_annotations = add_leaf_id(read_dataframe(path_to_annotations))
     df_image_data = read_dataframe(path_to_image_data)
     df_image_data = df_image_data[df_image_data.exp == exp_name]
@@ -679,6 +868,18 @@ def merge_data(
 def get_non_monotonic(
     df: pd.DataFrame, column: str, start_dpi: int, direction: MonotonicDirection
 ) -> pd.DataFrame:
+    """Flag leaves whose values are not monotonic over dpi.
+
+    Args:
+        df (pd.DataFrame): The dataframe with ``leaf_id``, ``dpi``, and the
+            column to check.
+        column (str): The value column to test.
+        start_dpi (int): First dpi to consider.
+        direction (MonotonicDirection): Expected monotonic direction.
+
+    Returns:
+        pd.DataFrame: Leaves violating the monotonicity, with a flag column.
+    """
     s = (
         df[df.dpi >= start_dpi][["leaf_id", "dpi", column]]
         .sort_values(["leaf_id", "dpi"])
@@ -694,6 +895,15 @@ def get_non_monotonic(
 
 
 def get_ts_errors(df: pd.DataFrame, start_dpi: int = 3) -> pd.DataFrame:
+    """Aggregate per-leaf time-series (monotonicity) errors.
+
+    Args:
+        df (pd.DataFrame): The dataframe with leaf time-series data.
+        start_dpi (int, optional): First dpi to consider. Defaults to 3.
+
+    Returns:
+        pd.DataFrame: Per-leaf monotonicity error flags and counts.
+    """
     df = df[~df.ignore_errors]
     return (
         pd.concat(
@@ -751,6 +961,15 @@ def get_ts_errors(df: pd.DataFrame, start_dpi: int = 3) -> pd.DataFrame:
 
 
 def balance_dataset(data: pd.DataFrame, random_state: int = 42) -> pd.DataFrame:
+    """Balance a dataset across necrose and OIV groups.
+
+    Args:
+        data (pd.DataFrame): The dataset to balance.
+        random_state (int, optional): Random seed. Defaults to 42.
+
+    Returns:
+        pd.DataFrame: The balanced dataframe.
+    """
     result = pd.concat(
         [
             data[data.oiv.isin([1, 3, 5, 7])],
@@ -775,6 +994,19 @@ def balance_metabolites_dataset(
     metabolites: list[str] = METABOLITES_SHORT,
     sample_factor: int = 20,
 ):
+    """Balance a metabolites dataset by sum-of-metabolites quantiles.
+
+    Args:
+        df (pd.DataFrame): The dataset to balance.
+        bin_count (int): Number of quantile bins.
+        metabolites (list[str], optional): Metabolite columns to sum.
+            Defaults to METABOLITES_SHORT.
+        sample_factor (int, optional): Sample multiplier per bin.
+            Defaults to 20.
+
+    Returns:
+        pd.DataFrame: The balanced dataframe.
+    """
     df_ = df.copy()
     # df_[metabolites] = df_[metabolites] / df_[metabolites].max()
     df["sum_var"] = df_[metabolites].sum(axis=1)
@@ -799,6 +1031,17 @@ def balance_metabolites_dataset(
 
 
 def rebuild_path(root_patth: Path, exp: str, inoc: int, file_name: str) -> Path:
+    """Rebuild an absolute image path from its parts.
+
+    Args:
+        root_patth (Path): Root images folder.
+        exp (str): The experiment name.
+        inoc (int): The inoculum index.
+        file_name (str): The image file name (suffix replaced with ``.png``).
+
+    Returns:
+        Path: The resolved image path.
+    """
     return (
         root_patth.joinpath(exp)
         .joinpath(f"I{inoc}")
@@ -809,4 +1052,12 @@ def rebuild_path(root_patth: Path, exp: str, inoc: int, file_name: str) -> Path:
 
 
 def is_file_ok(file_path: Path) -> bool:
+    """Check that a path exists and is a file.
+
+    Args:
+        file_path (Path): The path to check.
+
+    Returns:
+        bool: True when the path is an existing file.
+    """
     return file_path.is_file() is True

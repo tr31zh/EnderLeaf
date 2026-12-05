@@ -21,34 +21,76 @@ from src.enderscope.bed import bed
 
 
 class _VirtualPositionHistory:
+    """Thread-safe buffer of timestamped stage positions.
+
+    Stores ``(time, x, y, z, e)`` tuples and exposes lock-protected snapshots
+    used by the virtual stage path plotter.
+    """
+
     def __init__(self):
+        """Initialize an empty, lock-protected position buffer."""
         self._lock = threading.Lock()
         # Store tuples of (t, x, y, z, e)
         self._points: List[Tuple[float, float, float, float, float]] = []
 
     def add(self, x: float, y: float, z: float, e: float) -> None:
+        """Append a new position sampled at the current wall-clock time.
+
+        Args:
+            x (float): X coordinate.
+            y (float): Y coordinate.
+            z (float): Z coordinate.
+            e (float): Extruder coordinate.
+        """
         with self._lock:
             self._points.append((time.time(), float(x), float(y), float(z), float(e)))
 
     def snapshot_xyz(self) -> List[Tuple[float, float, float]]:
+        """Return a copy of the history as ``(x, y, z)`` tuples.
+
+        Returns:
+            List[Tuple[float, float, float]]: The history with timestamps and
+            extruder values removed.
+        """
         with self._lock:
             return [(p[1], p[2], p[3]) for p in self._points]
 
     def snapshot_xyze(self) -> List[Tuple[float, float, float, float]]:
+        """Return a copy of the history as ``(x, y, z, e)`` tuples.
+
+        Returns:
+            List[Tuple[float, float, float, float]]: The history without the
+            leading timestamp.
+        """
         with self._lock:
             return [(p[1], p[2], p[3], p[4]) for p in self._points]
 
     def clear(self) -> None:
+        """Empty the history buffer."""
         with self._lock:
             self._points.clear()
 
     def reset_to(self, x: float, y: float, z: float, e: float = 0.0) -> None:
+        """Clear the buffer and seed it with a single starting position.
+
+        Args:
+            x (float): X coordinate of the new starting point.
+            y (float): Y coordinate of the new starting point.
+            z (float): Z coordinate of the new starting point.
+            e (float, optional): Extruder coordinate. Defaults to 0.0.
+        """
         with self._lock:
             self._points.clear()
             self._points.append((time.time(), float(x), float(y), float(z), float(e)))
 
     def set_xyz(self, points: List[Tuple[float, float, float]], e: float = 0.0) -> None:
-        """Replace history with a list of (x, y, z) points."""
+        """Replace the history with a list of (x, y, z) points.
+
+        Args:
+            points (list of tuple): ``(x, y, z)`` points to store.
+            e (float, optional): Extruder value assigned to every point.
+                Defaults to 0.0.
+        """
         with self._lock:
             self._points = [
                 (time.time(), float(x), float(y), float(z), float(e))
@@ -65,6 +107,13 @@ class _VirtualStagePathPlotter:
     def __init__(
         self, history: _VirtualPositionHistory, title: str = "Virtual Stage Path"
     ):
+        """Build a live 3D plot bound to a position history buffer.
+
+        Args:
+            history (_VirtualPositionHistory): The history buffer to visualize.
+            title (str, optional): Title of the plot. Defaults to
+                "Virtual Stage Path".
+        """
         self._history = history
         self._title = title
         self._last_len = 0
@@ -143,6 +192,11 @@ class _VirtualStagePathPlotter:
                 pass
 
     def _on_close(self, *_args):
+        """Mark the plotter closed and stop its refresh timer.
+
+        Args:
+            *_args: Ignored; accepts any arguments from the close event.
+        """
         self._closed = True
         try:
             if self._timer is not None:
@@ -151,6 +205,10 @@ class _VirtualStagePathPlotter:
             pass
 
     def _refresh(self):
+        """Redraw the path plot from the current history buffer.
+
+        No-op when the figure is closed or the history length is unchanged.
+        """
         if self._closed:
             return
         pts = self._history.snapshot_xyz()
@@ -295,6 +353,15 @@ DIRECTION_PREFIXES = {
 
 
 def _vs_strip_comments(line: str) -> str:
+    """Strip a Marlin-style trailing comment and surrounding whitespace.
+
+    Args:
+        line (str): A single line, possibly ending with a ``;`` comment.
+
+    Returns:
+        str: The line with everything from the first ``;`` removed and
+        whitespace trimmed.
+    """
     # Very small Marlin-like comment handling: ';' starts a comment.
     if ";" in line:
         line = line.split(";", 1)[0]
@@ -302,6 +369,14 @@ def _vs_strip_comments(line: str) -> str:
 
 
 def _vs_is_float(s: str) -> bool:
+    """Return whether ``s`` can be parsed as a float.
+
+    Args:
+        s (str): The string to test.
+
+    Returns:
+        bool: True if ``float(s)`` succeeds, False otherwise.
+    """
     try:
         float(s)
         return True
@@ -310,9 +385,17 @@ def _vs_is_float(s: str) -> bool:
 
 
 def _vs_parse_args(tokens: List[str]) -> Dict[str, float]:
-    """Parse Marlin-ish args.
+    """Parse Marlin-style command tokens into an argument mapping.
 
-    Supports both compact form (X10) and split form (X 10) used in enderscope.py.
+    Supports both compact form (X10) and split form (X 10) used in
+    enderscope.py.
+
+    Args:
+        tokens (list of str): The command tokens, excluding the leading
+            command word.
+
+    Returns:
+        Dict[str, float]: Arguments keyed by axis/command letter (e.g. 'X').
     """
     args: Dict[str, float] = {}
     i = 0
@@ -337,7 +420,14 @@ def _vs_parse_args(tokens: List[str]) -> Dict[str, float]:
 
 
 class _VirtualMarlinState:
+    """Mutable kinematic state for the virtual Marlin firmware.
+
+    Holds the current XYZE position, absolute/relative flags, feedrate, and a
+    position history.
+    """
+
     def __init__(self):
+        """Initialize the firmware at the origin with default settings."""
         self.x = 0.0
         self.y = 0.0
         self.z = 0.0
@@ -350,15 +440,40 @@ class _VirtualMarlinState:
 
 
 class _VirtualMarlinProtocol:
+    """Parse Marlin commands and update the virtual firmware state.
+
+    Invokes a position-update callback whenever a move or home changes the
+    reported position.
+    """
+
     def __init__(self, on_position_update=None):
+        """Create the protocol.
+
+        Args:
+            on_position_update (Callable | None, optional): Callback invoked as
+                ``cb(x, y, z, e)`` after a position change. Defaults to None.
+        """
         self.state = _VirtualMarlinState()
         self._on_position_update = on_position_update
 
     def startup_lines(self) -> List[str]:
+        """Return the banner lines emitted on virtual firmware startup.
+
+        Returns:
+            List[str]: Lines the device writes before the first command.
+        """
         # Keep it minimal; Stage.write_code will skip until it sees "ok".
         return ["start", "echo:Marlin (virtual)"]
 
     def handle(self, raw_line: str) -> List[str]:
+        """Process one incoming line and return the firmware's response lines.
+
+        Args:
+            raw_line (str): A raw serial line (may include a checksum/newlines).
+
+        Returns:
+            List[str]: Response lines to write back to the host.
+        """
         line = raw_line.strip("\r\n")
         if not line:
             return []
@@ -411,6 +526,14 @@ class _VirtualMarlinProtocol:
         return [f'echo:Unknown command: "{line_wo_checksum}"', "ok"]
 
     def _handle_home(self, args: Dict[str, float]) -> List[str]:
+        """Handle a G28 home command, zeroing the requested (or all) axes.
+
+        Args:
+            args (Dict[str, float]): Parsed command arguments keyed by axis.
+
+        Returns:
+            List[str]: The firmware response (``["ok"]``).
+        """
         # Home selected axes if specified, else all.
         has_axis = any(k in args for k in ("X", "Y", "Z"))
         if not has_axis:
@@ -436,11 +559,29 @@ class _VirtualMarlinProtocol:
         return ["ok"]
 
     def _handle_move(self, args: Dict[str, float]) -> List[str]:
+        """Handle a G0/G1 move command, updating position and feedrate.
+
+        Args:
+            args (Dict[str, float]): Parsed command arguments keyed by axis.
+
+        Returns:
+            List[str]: The firmware response (``["ok"]``).
+        """
         s = self.state
         if "F" in args:
             s.feedrate = float(args["F"])
 
         def apply_axis(cur: float, key: str) -> float:
+            """Resolve an axis value honoring the absolute/relative XYZ mode.
+
+            Args:
+                cur (float): The current coordinate on that axis.
+                key (str): Axis key (``X``/``Y``/``Z``) to look up in ``args``.
+
+            Returns:
+                float: The target coordinate, or the current value if the axis
+                is absent from ``args``.
+            """
             if key not in args:
                 return cur
             v = float(args[key])
@@ -466,29 +607,60 @@ class _VirtualMarlinProtocol:
 
 
 class _VirtualSerialBackend:
+    """Abstract transport for the virtual Marlin device.
+
+    Subclasses expose a pyserial endpoint (a PTY on Unix, a socket on Windows)
+    so the firmware loop can speak serial over a real file descriptor.
+    """
+
     def endpoint(self) -> str:
+        """Return the pyserial endpoint this backend exposes.
+
+        Returns:
+            str: The endpoint path/URL.
+        """
         raise NotImplementedError
 
     def start(self) -> None:
+        """Open the underlying transport for use."""
         raise NotImplementedError
 
     def close(self) -> None:
+        """Release the underlying transport."""
         raise NotImplementedError
 
     def read_line(self, timeout: float) -> Optional[bytes]:
+        """Read one newline-terminated line from the transport.
+
+        Args:
+            timeout (float): Seconds to wait before giving up.
+
+        Returns:
+            Optional[bytes]: A line including its terminator, or ``None`` if no
+            complete line arrived within the timeout.
+        """
         raise NotImplementedError
 
     def write(self, data: bytes) -> None:
+        """Write raw bytes to the transport.
+
+        Args:
+            data (bytes): The bytes to write.
+        """
         raise NotImplementedError
 
 
 class _PtyBackend(_VirtualSerialBackend):
+    """Unix PTY transport for the virtual Marlin device."""
+
     def __init__(self):
+        """Initialize the PTY backend with no open descriptors."""
         self._master_fd: Optional[int] = None
         self._slave_name: Optional[str] = None
         self._buf = bytearray()
 
     def start(self) -> None:
+        """Open a new PTY pair and expose its slave as the endpoint."""
         import pty
 
         mfd, sfd = pty.openpty()
@@ -500,11 +672,20 @@ class _PtyBackend(_VirtualSerialBackend):
             pass
 
     def endpoint(self) -> str:
+        """Return the PTY slave device path.
+
+        Raises:
+            RuntimeError: If the backend has not been started.
+
+        Returns:
+            str: The slave device path.
+        """
         if not self._slave_name:
             raise RuntimeError("PTY backend not started")
         return self._slave_name
 
     def close(self) -> None:
+        """Close the master file descriptor if open."""
         if self._master_fd is not None:
             try:
                 os.close(self._master_fd)
@@ -513,6 +694,14 @@ class _PtyBackend(_VirtualSerialBackend):
             self._master_fd = None
 
     def read_line(self, timeout: float) -> Optional[bytes]:
+        """Read one line from the PTY master within the timeout.
+
+        Args:
+            timeout (float): Seconds to wait for a complete line.
+
+        Returns:
+            Optional[bytes]: A terminated line, or ``None`` if none arrived.
+        """
         if self._master_fd is None:
             return None
         deadline = time.time() + timeout
@@ -532,6 +721,14 @@ class _PtyBackend(_VirtualSerialBackend):
         return None
 
     def _try_split_line(self) -> Optional[bytes]:
+        """Pull one complete line out of the read buffer.
+
+        Handles both ``\\n`` and ``\\r\\n`` terminators.
+
+        Returns:
+            Optional[bytes]: The consumed line including its terminator, or
+            ``None`` if no complete line is buffered.
+        """
         for sep in (b"\n", b"\r"):
             idx = self._buf.find(sep)
             if idx != -1:
@@ -544,6 +741,11 @@ class _PtyBackend(_VirtualSerialBackend):
         return None
 
     def write(self, data: bytes) -> None:
+        """Write bytes to the PTY master, ignoring transient OSErrors.
+
+        Args:
+            data (bytes): The bytes to write.
+        """
         if self._master_fd is None:
             return
         try:
@@ -553,7 +755,16 @@ class _PtyBackend(_VirtualSerialBackend):
 
 
 class _SocketBackend(_VirtualSerialBackend):
+    """Windows socket transport for the virtual Marlin device."""
+
     def __init__(self, host: str = "127.0.0.1", port: int = 0):
+        """Create the socket backend.
+
+        Args:
+            host (str, optional): Bind host. Defaults to "127.0.0.1".
+            port (int, optional): Bind port; ``0`` lets the OS pick one.
+                Defaults to 0.
+        """
         self.host = host
         self.port = port
         self._srv: Optional[socket.socket] = None
@@ -561,6 +772,7 @@ class _SocketBackend(_VirtualSerialBackend):
         self._buf = bytearray()
 
     def start(self) -> None:
+        """Bind and listen on the socket, capturing the assigned port."""
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind((self.host, self.port))
@@ -570,9 +782,15 @@ class _SocketBackend(_VirtualSerialBackend):
         self.port = srv.getsockname()[1]
 
     def endpoint(self) -> str:
+        """Return the pyserial ``socket://`` endpoint for this backend.
+
+        Returns:
+            str: A ``socket://host:port`` URL.
+        """
         return f"socket://{self.host}:{self.port}"
 
     def close(self) -> None:
+        """Close the client connection and the listening socket."""
         if self._conn is not None:
             try:
                 self._conn.close()
@@ -587,6 +805,12 @@ class _SocketBackend(_VirtualSerialBackend):
             self._srv = None
 
     def _ensure_conn(self) -> Optional[socket.socket]:
+        """Accept and cache an incoming client connection.
+
+        Returns:
+            Optional[socket.socket]: The cached connection, or ``None`` if none
+            is available yet.
+        """
         if self._conn is not None:
             return self._conn
         if self._srv is None:
@@ -602,6 +826,14 @@ class _SocketBackend(_VirtualSerialBackend):
             return None
 
     def read_line(self, timeout: float) -> Optional[bytes]:
+        """Read one line from the client connection within the timeout.
+
+        Args:
+            timeout (float): Seconds to wait for a complete line.
+
+        Returns:
+            Optional[bytes]: A terminated line, or ``None`` if none arrived.
+        """
         deadline = time.time() + timeout
         while time.time() < deadline:
             conn = self._ensure_conn()
@@ -629,6 +861,14 @@ class _SocketBackend(_VirtualSerialBackend):
         return None
 
     def _try_split_line(self) -> Optional[bytes]:
+        """Pull one complete line out of the read buffer.
+
+        Handles both ``\\n`` and ``\\r\\n`` terminators.
+
+        Returns:
+            Optional[bytes]: The consumed line including its terminator, or
+            ``None`` if no complete line is buffered.
+        """
         for sep in (b"\n", b"\r"):
             idx = self._buf.find(sep)
             if idx != -1:
@@ -641,6 +881,11 @@ class _SocketBackend(_VirtualSerialBackend):
         return None
 
     def write(self, data: bytes) -> None:
+        """Send bytes to the client, dropping the connection on error.
+
+        Args:
+            data (bytes): The bytes to send.
+        """
         conn = self._ensure_conn()
         if conn is None:
             return
@@ -651,10 +896,29 @@ class _SocketBackend(_VirtualSerialBackend):
 
 
 class _VirtualMarlinDevice:
+    """Wire a virtual Marlin firmware to a pyserial endpoint over a thread.
+
+    Spawns a daemon thread that feeds host commands to the protocol and writes
+    responses back through the chosen backend (PTY on Unix, socket on Windows).
+    """
+
     def __init__(self, baudrate: int):
+        """Create and start the virtual device.
+
+        Args:
+            baudrate (int): Baud rate to pass through to pyserial.
+        """
         self._position_update_event = threading.Event()
 
         def _notify_position_update(_x, _y, _z, _e):
+            """Signal that the position changed.
+
+            Args:
+                _x (float): X coordinate (unused).
+                _y (float): Y coordinate (unused).
+                _z (float): Z coordinate (unused).
+                _e (float): Extruder coordinate (unused).
+            """
             self._position_update_event.set()
 
         self._proto = _VirtualMarlinProtocol(on_position_update=_notify_position_update)
@@ -692,6 +956,7 @@ class _VirtualMarlinDevice:
         atexit.register(self.close)
 
     def close(self):
+        """Stop the firmware thread and release the backend and serial port."""
         self._stop.set()
         try:
             if self._thread is not None:
@@ -708,6 +973,7 @@ class _VirtualMarlinDevice:
             pass
 
     def _run(self):
+        """Firmware loop: relay host commands into the protocol and back out."""
         while not self._stop.is_set():
             raw = self._backend.read_line(timeout=0.1)
             if not raw:
@@ -721,10 +987,24 @@ class _VirtualMarlinDevice:
 
 
 def list_ports():
+    """List the serial ports available on this machine.
+
+    Returns:
+        list: The pyserial ``comports()`` result.
+    """
     return comports()
 
 
 def default_printer_port(pattern: str = "USB"):
+    """Return the first serial port whose description matches a pattern.
+
+    Args:
+        pattern (str, optional): Substring to look for in a port's
+            description. Defaults to "USB".
+
+    Returns:
+        The first matching port, or the first port when none match.
+    """
     ports = list_ports()
     for port in ports:
         if pattern in port.description:
@@ -733,6 +1013,12 @@ def default_printer_port(pattern: str = "USB"):
 
 
 class SerialDevice:
+    """Base serial wrapper for a printer/firmware over pyserial.
+
+    Pass ``port="virtual"`` to attach a pure-Python Marlin firmware instead of
+    a physical serial port.
+    """
+
     def __init__(
         self,
         port,
@@ -741,6 +1027,16 @@ class SerialDevice:
         stop_bits=serial.STOPBITS_ONE,
         byte_size=serial.EIGHTBITS,
     ):
+        """Open the serial port, or a virtual Marlin device for ``"virtual"``.
+
+        Args:
+            port: A serial port string/path, a pyserial port object, or the
+                literal string ``"virtual"``.
+            baud_rate (int): Baud rate of the connection.
+            parity: Parity setting. Defaults to ``serial.PARITY_NONE``.
+            stop_bits: Stop-bit count. Defaults to ``serial.STOPBITS_ONE``.
+            byte_size: Byte size. Defaults to ``serial.EIGHTBITS``.
+        """
         self._virtual_device = None
         if isinstance(port, str) and port.lower() == "virtual":
             # Create a virtual Marlin device and attach pyserial to it.
@@ -760,10 +1056,17 @@ class SerialDevice:
                 sleep(0.1)
 
     def flush_serial_buffer(self):
+        """Drain all pending bytes from the serial input buffer."""
         while self.serial.in_waiting > 0:
             self.serial.read()
 
     def write_code(self, code):
+        """Write a single G-code/M-code line to the serial port.
+
+        Args:
+            code (str): The command string; a trailing newline is added if
+                missing.
+        """
         if not code.endswith("\n"):
             code += "\n"
         self.serial.write(bytes(code, "utf-8"))
@@ -784,6 +1087,20 @@ class Stage(SerialDevice):
         byte_size=serial.EIGHTBITS,
         plot_virtual_path: bool = True,
     ):
+        """Open a serial (or virtual) stage and optionally home it.
+
+        Args:
+            port: Serial port path/object, or the string ``"virtual"`` for a
+                pure-Python Marlin firmware.
+            baud_rate (int): Baud rate of the connection.
+            homing (bool, optional): Home the stage on all axes after opening.
+                Defaults to False.
+            parity: Parity setting. Defaults to ``serial.PARITY_NONE``.
+            stop_bits: Stop-bit count. Defaults to ``serial.STOPBITS_ONE``.
+            byte_size: Byte size. Defaults to ``serial.EIGHTBITS``.
+            plot_virtual_path (bool, optional): For a virtual stage, show a live
+                XYZ path plot. Defaults to True.
+        """
         super().__init__(port, baud_rate, parity, stop_bits, byte_size)
 
         # If we're using the virtual stage, pop up a live XYZ path plot.
@@ -803,7 +1120,12 @@ class Stage(SerialDevice):
     def get_position_history(self, xyze: bool = False):
         """Return the recorded position history for a virtual stage.
 
-        :param bool xyze: if True, returns (x, y, z, e) tuples; else (x, y, z)
+        Args:
+            xyze (bool, optional): When True, return ``(x, y, z, e)`` tuples; when
+                False, return ``(x, y, z)`` tuples. Defaults to False.
+
+        Returns:
+            list: The position history, or an empty list for a non-virtual stage.
         """
         vd = getattr(self, "_virtual_device", None)
         if vd is None or not hasattr(vd, "history"):
@@ -813,14 +1135,16 @@ class Stage(SerialDevice):
     def get_history(self, xyze: bool = False):
         """Return the recorded history for a virtual stage.
 
-        Behavior:
-        - If ``xyze=False`` (default): returns a list of ``(x, y, z)`` tuples.
-            If the underlying history elements include an ``E`` value, it is
-            stripped.
-        - If ``xyze=True``: returns the underlying history elements unchanged
-            (typically ``(x, y, z, e)`` tuples).
+        When ``xyze`` is False, extruder values are stripped from the
+        ``(x, y, z, e)`` elements; when True, the underlying elements are
+        returned unchanged. Non-virtual stages return an empty list.
 
-        For non-virtual stages, returns an empty list.
+        Args:
+            xyze (bool, optional): When True, keep ``(x, y, z, e)`` tuples;
+                when False, return ``(x, y, z)`` tuples. Defaults to False.
+
+        Returns:
+            list: The history tuples, or an empty list for a non-virtual stage.
         """
         hist = self.get_position_history(xyze=xyze)
         if not xyze:
@@ -833,8 +1157,12 @@ class Stage(SerialDevice):
     def clear_history(self, keep_current: bool = True, debug: bool = False):
         """Clear the recorded position history for a virtual stage.
 
-        :param bool keep_current: if True, the history will be reset to the current (x, y, z)
-        :param bool debug: passed through to position query if needed
+        Args:
+            keep_current (bool, optional): When True, reset the history to the
+                current ``(x, y, z)`` position rather than emptying it. Defaults
+                to True.
+            debug (bool, optional): Forwarded to the position query. Defaults to
+                False.
         """
         vd = getattr(self, "_virtual_device", None)
         if vd is None or not hasattr(vd, "history"):
@@ -858,7 +1186,11 @@ class Stage(SerialDevice):
     def set_history(self, points: List[Tuple[float, float, float]]):
         """Replace the virtual stage history with a list of (x, y, z) points.
 
-        Updates the live plot (if enabled).
+        Updates the live plot when one is enabled.
+
+        Args:
+            points (list of tuple): ``(x, y, z)`` points that become the new
+                history.
         """
         vd = getattr(self, "_virtual_device", None)
         if vd is None or not hasattr(vd, "history"):
@@ -897,6 +1229,20 @@ class Stage(SerialDevice):
                 pass
 
     async def write_code(self, code, check_ok=True, debug=False, call_back=None):
+        """Write a command and read the firmware's response line.
+
+        Args:
+            code (str): The G-code/M-code command string.
+            check_ok (bool, optional): When True, keep reading until a line
+                starting with ``ok`` is received. Defaults to True.
+            debug (bool, optional): Echo the command and non-ok responses.
+                Defaults to False.
+            call_back (Callable | None, optional): Awaitable callback invoked
+                between response reads. Defaults to None.
+
+        Returns:
+            str: The final response line read from the serial port.
+        """
         super().write_code(code)
         response = self.serial.readline().decode("utf-8")
         if check_ok:
@@ -921,21 +1267,27 @@ class Stage(SerialDevice):
         return response
 
     async def set_speed(self, speed, debug=False, call_back=None):
-        """
-        Sets the speed of the stage
-        :param speed: speed in mm/min
-        :return:
+        """Set the stage feedrate (in mm/min) without moving.
+
+        Args:
+            speed (float): Feedrate in mm/min.
+            debug (bool, optional): Echo the command. Defaults to False.
+            call_back (Callable | None, optional): Awaitable callback forwarded to
+                :meth:`write_code`. Defaults to None.
         """
         code = f"G0 F{speed}"
         await self.write_code(code, debug=debug, call_back=call_back)
 
     async def set_speed_limit(self, speed, axis="x", debug=False, call_back=None):
-        """
-        Sets the speed of the stage
+        """Set the speed limit for a single axis.
 
-        :param float speed: speed in mm/min
-        :param str axis: axis to set speed for, one of 'x', 'y', 'z'
-        :param bool debug: print the command to be sent
+        Args:
+            speed (float): Speed limit in mm/min.
+            axis (str, optional): Axis to limit, one of 'x', 'y', 'z'.
+                Defaults to "x".
+            debug (bool, optional): Echo the command. Defaults to False.
+            call_back (Callable | None, optional): Awaitable callback forwarded to
+                :meth:`write_code`. Defaults to None.
         """
         await self.write_code(
             f'{G_CODES["set_speed_limit"]} {axis.upper()}{speed}',
@@ -944,12 +1296,16 @@ class Stage(SerialDevice):
         )
 
     async def move_absolute(self, x, y, z=None, debug=False, call_back=None):
-        """
-        Moves the stage to the given coordinates
-        :param x:
-        :param y:
-        :param z:
-        :return:
+        """Move the stage to absolute coordinates.
+
+        Args:
+            x (float): Target X coordinate in mm.
+            y (float): Target Y coordinate in mm.
+            z (float, optional): Target Z coordinate in mm; when omitted, Z is
+                left unchanged. Defaults to None.
+            debug (bool, optional): Echo the command. Defaults to False.
+            call_back (Callable | None, optional): Awaitable callback forwarded to
+                :meth:`write_code`. Defaults to None.
         """
         await self.set_absolute()
         if z is None:
@@ -959,10 +1315,14 @@ class Stage(SerialDevice):
         await self.write_code(code, debug=debug, call_back=call_back)
 
     async def move_position(self, p, debug=False, call_back=None):
-        """
-        Moves the stage to the given position
-        :param p: position
-        :return:
+        """Move the stage to a stored ``(x, y)`` or ``(x, y, z)`` position.
+
+        Args:
+            p (tuple, optional): A 2- or 3-tuple of coordinates; when None, no
+                move is issued.
+            debug (bool, optional): Echo the command. Defaults to False.
+            call_back (Callable | None, optional): Awaitable callback forwarded to
+                :meth:`write_code`. Defaults to None.
         """
         if p is not None:
             await self.set_absolute()
@@ -975,12 +1335,16 @@ class Stage(SerialDevice):
             await self.write_code(code, debug=debug, call_back=call_back)
 
     async def move_relative(self, x, y, z=None, debug=False, call_back=None):
-        """
-        Moves the stage by given mm distance
-        :param x:
-        :param y:
-        :param z:
-        :return:
+        """Move the stage by a relative distance in mm.
+
+        Args:
+            x (float): Relative X displacement in mm.
+            y (float): Relative Y displacement in mm.
+            z (float, optional): Relative Z displacement in mm; when omitted, Z
+                is left unchanged. Defaults to None.
+            debug (bool, optional): Echo the command. Defaults to False.
+            call_back (Callable | None, optional): Awaitable callback forwarded to
+                :meth:`write_code`. Defaults to None.
         """
         await self.set_relative(debug=debug)
         if z is None:
@@ -992,10 +1356,15 @@ class Stage(SerialDevice):
         await self.write_code(code, debug=debug, call_back=call_back)
 
     async def move_towards(self, direction, distance, debug=False, call_back=None):
-        """
-        Moves the stage in the given direction
-        :param direction:
-        :return:
+        """Move the stage a distance in a named direction.
+
+        Args:
+            direction (str): A direction name, one of 'up', 'down', 'north',
+                'south', 'east', 'west'.
+            distance (float): Distance to move in mm.
+            debug (bool, optional): Echo the command. Defaults to False.
+            call_back (Callable | None, optional): Awaitable callback forwarded to
+                :meth:`write_code`. Defaults to None.
         """
         await self.set_relative()
         if direction.lower() in ("up", "down"):
@@ -1005,16 +1374,34 @@ class Stage(SerialDevice):
         await self.write_code(code, debug=debug, call_back=call_back)
 
     async def move_axis(self, axis, distance, debug=False, call_back=None):
-        """
-        Moves the stage along the given axis
-        :param distance:
-        :return:
+        """Move the stage a relative distance along a single axis.
+
+        Args:
+            axis (str): Axis to move along, one of 'x', 'y', 'z'.
+            distance (float): Distance to move in mm.
+            debug (bool, optional): Echo the command. Defaults to False.
+            call_back (Callable | None, optional): Awaitable callback forwarded to
+                :meth:`write_code`. Defaults to None.
         """
         await self.set_relative()
         code = f"G0 {axis.upper()}{distance}"
         await self.write_code(code, debug=debug, call_back=call_back)
 
     async def get_position(self, dict=False, debug=False, call_back=None):
+        """Query and return the stage's current position.
+
+        Args:
+            dict (bool, optional): When True, return a ``{axis: value}``
+                mapping; otherwise return an ``(x, y, z)`` tuple. Defaults to
+                False.
+            debug (bool, optional): Echo the raw response. Defaults to False.
+            call_back (Callable | None, optional): Awaitable callback forwarded
+                to :meth:`write_code`. Defaults to None.
+
+        Returns:
+            The current position as a tuple or dict (see ``dict``), or ``None``
+            if the response is not acknowledged.
+        """
         self.flush_serial_buffer()
         response = await self.write_code(
             G_CODES["current_position"], check_ok=False, call_back=call_back
@@ -1034,19 +1421,58 @@ class Stage(SerialDevice):
         return positions
 
     async def home(self, debug=False, call_back=None):
+        """Home the stage on all axes.
+
+        Args:
+            debug (bool, optional): Echo the command. Defaults to False.
+            call_back (Callable | None, optional): Awaitable callback forwarded
+                to :meth:`write_code`. Defaults to None.
+        """
         await self.write_code(G_CODES["homing"], debug=debug, call_back=call_back)
 
     async def safe_home(self, debug=False, call_back=None):
+        """Home the stage and detect whether the homing was likely incomplete.
+
+        Args:
+            debug (bool, optional): Echo the command. Defaults to False.
+            call_back (Callable | None, optional): Awaitable callback forwarded
+                to :meth:`write_code`. Defaults to None.
+
+        Returns:
+            bool: True if the homing took longer than 2 s, which may indicate an
+            incomplete or stuck home.
+        """
         before = timer()
         await self.home(debug=debug, call_back=call_back)
         after = timer()
         return after - before > 2
 
     async def finish_moves(self, debug=False, call_back=None):
+        """Block until the current move queue is drained.
+
+        Args:
+            debug (bool, optional): Echo the command. Defaults to False.
+            call_back (Callable | None, optional): Awaitable callback forwarded
+                to :meth:`write_code`. Defaults to None.
+        """
         await self.write_code(G_CODES["finish"], debug=debug, call_back=call_back)
 
     async def set_relative(self, debug=False, call_back=None):
+        """Switch the stage to relative (incremental) motion mode.
+
+        Args:
+            debug (bool, optional): Echo the command. Defaults to False.
+            call_back (Callable | None, optional): Awaitable callback forwarded
+                to :meth:`write_code`. Defaults to None.
+        """
         await self.write_code(G_CODES["relative"], debug=debug, call_back=call_back)
 
     async def set_absolute(self, debug=False, call_back=None):
+        """Switch the stage to absolute motion mode.
+
+        Args:
+            debug (bool, optional): Echo the command. Defaults to False.
+            call_back (Callable | None, optional): Awaitable callback forwarded
+                to :meth:`write_code`. Defaults to None.
+        """
         await self.write_code(G_CODES["absolute"], debug=debug, call_back=call_back)

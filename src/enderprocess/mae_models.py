@@ -19,10 +19,22 @@ from timm.models.vision_transformer import PatchEmbed, Block
 from src.enderprocess.pos_embed import get_2d_sincos_pos_embed
 
 class MaeMSELoss(nn.Module):
+    """Masked-MAE reconstruction loss averaged over removed patches."""
+
     def __init__(self):
+        """Create the loss module."""
         super(MaeMSELoss, self).__init__()
 
     def forward(self, predictions_targets, mask):
+        """Compute the masked reconstruction loss.
+
+        Args:
+            predictions_targets: A tuple of (predictions, targets) patch arrays.
+            mask: Binary mask of removed patches.
+
+        Returns:
+            The mean loss over removed patches.
+        """
         predictions, targets = predictions_targets
         loss = (predictions - targets) ** 2
         loss = loss.mean(dim=-1)  # [N, L], mean loss per patch
@@ -48,6 +60,27 @@ class MaskedAutoencoderViT(nn.Module):
         norm_layer=nn.LayerNorm,
         norm_pix_loss=False,
     ):
+        """Build the masked autoencoder ViT.
+
+        Args:
+            img_size (int, optional): Input image size. Defaults to 224.
+            patch_size (int, optional): Patch size. Defaults to 16.
+            in_chans (int, optional): Input channels. Defaults to 3.
+            embed_dim (int, optional): Encoder embedding dimension.
+                Defaults to 1024.
+            depth (int, optional): Encoder depth. Defaults to 24.
+            num_heads (int, optional): Encoder attention heads. Defaults to 16.
+            decoder_embed_dim (int, optional): Decoder embedding dimension.
+                Defaults to 512.
+            decoder_depth (int, optional): Decoder depth. Defaults to 8.
+            decoder_num_heads (int, optional): Decoder attention heads.
+                Defaults to 16.
+            mlp_ratio (float, optional): MLP hidden ratio. Defaults to 4.0.
+            norm_layer (callable, optional): Normalization layer.
+                Defaults to nn.LayerNorm.
+            norm_pix_loss (bool, optional): Normalize pixel targets.
+                Defaults to False.
+        """
         super().__init__()
 
         # --------------------------------------------------------------------------
@@ -109,6 +142,7 @@ class MaskedAutoencoderViT(nn.Module):
         self.initialize_weights()
 
     def initialize_weights(self):
+        """Initialize positional embeddings and module weights."""
         # initialization
         # initialize (and freeze) pos_embed by sin-cos embedding
         pos_embed = get_2d_sincos_pos_embed(
@@ -139,6 +173,11 @@ class MaskedAutoencoderViT(nn.Module):
         self.apply(self._init_weights)
 
     def _init_weights(self, m):
+        """Initialize a single module's parameters.
+
+        Args:
+            m (nn.Module): The module to initialize.
+        """
         if isinstance(m, nn.Linear):
             # we use xavier_uniform following official JAX ViT:
             torch.nn.init.xavier_uniform_(m.weight)
@@ -149,9 +188,13 @@ class MaskedAutoencoderViT(nn.Module):
             nn.init.constant_(m.weight, 1.0)
 
     def patchify(self, imgs):
-        """
-        imgs: (N, 3, H, W)
-        x: (N, L, patch_size**2 *3)
+        """Split images into patches.
+
+        Args:
+            imgs: Input images of shape (N, 3, H, W).
+
+        Returns:
+            Patch tensor of shape (N, L, patch_size**2 * 3).
         """
         p = self.patch_embed.patch_size[0]
         assert imgs.shape[2] == imgs.shape[3] and imgs.shape[2] % p == 0
@@ -163,9 +206,13 @@ class MaskedAutoencoderViT(nn.Module):
         return x
 
     def unpatchify(self, x):
-        """
-        x: (N, L, patch_size**2 *3)
-        imgs: (N, 3, H, W)
+        """Reconstruct images from patches.
+
+        Args:
+            x: Patch tensor of shape (N, L, patch_size**2 * 3).
+
+        Returns:
+            Image tensor of shape (N, 3, H, W).
         """
         p = self.patch_embed.patch_size[0]
         h = w = int(x.shape[1] ** 0.5)
@@ -177,10 +224,14 @@ class MaskedAutoencoderViT(nn.Module):
         return imgs
 
     def random_masking(self, x, mask_ratio):
-        """
-        Perform per-sample random masking by per-sample shuffling.
-        Per-sample shuffling is done by argsort random noise.
-        x: [N, L, D], sequence
+        """Randomly mask patches per sample via per-sample shuffling.
+
+        Args:
+            x: Input sequence of shape (N, L, D).
+            mask_ratio: Fraction of patches to remove.
+
+        Returns:
+            A tuple of (masked sequence, binary mask, restore ids).
         """
         N, L, D = x.shape  # batch, length, dim
         len_keep = int(L * (1 - mask_ratio))
@@ -206,6 +257,15 @@ class MaskedAutoencoderViT(nn.Module):
         return x_masked, mask, ids_restore
 
     def forward_encoder(self, x, mask_ratio):
+        """Encode masked patches through the encoder.
+
+        Args:
+            x: Input images of shape (N, 3, H, W).
+            mask_ratio: Fraction of patches to remove.
+
+        Returns:
+            A tuple of (encoded sequence, binary mask, restore ids).
+        """
         # embed patches
         x = self.patch_embed(x)
 
@@ -228,6 +288,15 @@ class MaskedAutoencoderViT(nn.Module):
         return x, mask, ids_restore
 
     def forward_decoder(self, x, ids_restore):
+        """Decode encoded patches back to reconstruction predictions.
+
+        Args:
+            x: Encoded sequence from the encoder.
+            ids_restore: Restore ids used to unshuffle the sequence.
+
+        Returns:
+            The predicted patch tensor.
+        """
         # embed tokens
         x = self.decoder_embed(x)
 
@@ -258,10 +327,15 @@ class MaskedAutoencoderViT(nn.Module):
         return x
 
     def forward(self, imgs, mask_ratio=0.75):
-        """
-        imgs: [N, 3, H, W]
-        pred: [N, L, p*p*3]
-        mask: [N, L], 0 is keep, 1 is remove,
+        """Run the full encode-decode reconstruction.
+
+        Args:
+            imgs: Input images of shape (N, 3, H, W).
+            mask_ratio (float, optional): Fraction of patches to remove.
+                Defaults to 0.75.
+
+        Returns:
+            A tuple of (predictions, targets) and the binary mask.
         """
         latent, mask, ids_restore = self.forward_encoder(imgs, mask_ratio)
         pred = self.forward_decoder(latent, ids_restore)  # [N, L, p*p*3]
@@ -276,6 +350,14 @@ class MaskedAutoencoderViT(nn.Module):
 
 
 def mae_vit_base_patch16_dec512d8b(**kwargs):
+    """Build a base masked autoencoder ViT (512-dim, 8-block decoder).
+
+    Args:
+        **kwargs: Extra configuration forwarded to ``MaskedAutoencoderViT``.
+
+    Returns:
+        MaskedAutoencoderViT: The configured model.
+    """
     model = MaskedAutoencoderViT(
         patch_size=16,
         embed_dim=768,
@@ -292,6 +374,14 @@ def mae_vit_base_patch16_dec512d8b(**kwargs):
 
 
 def mae_vit_large_patch16_dec512d8b(**kwargs):
+    """Build a large masked autoencoder ViT (512-dim, 8-block decoder).
+
+    Args:
+        **kwargs: Extra configuration forwarded to ``MaskedAutoencoderViT``.
+
+    Returns:
+        MaskedAutoencoderViT: The configured model.
+    """
     model = MaskedAutoencoderViT(
         patch_size=16,
         embed_dim=1024,
@@ -308,6 +398,14 @@ def mae_vit_large_patch16_dec512d8b(**kwargs):
 
 
 def mae_vit_huge_patch14_dec512d8b(**kwargs):
+    """Build a huge masked autoencoder ViT (512-dim, 8-block decoder).
+
+    Args:
+        **kwargs: Extra configuration forwarded to ``MaskedAutoencoderViT``.
+
+    Returns:
+        MaskedAutoencoderViT: The configured model.
+    """
     model = MaskedAutoencoderViT(
         patch_size=14,
         embed_dim=1280,

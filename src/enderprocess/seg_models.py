@@ -32,6 +32,15 @@ from src.common.draw_primitives import draw_mask, to_mask, concat_tile_resize
 
 
 def load_image(image: Path | np.ndarray, is_mask: str | bool = False) -> np.ndarray:
+    """Return an image or mask from an image or path.
+
+    Args:
+        image (Path | np.ndarray): An image path or an in-memory array.
+        is_mask (str | bool, optional): Mask type to apply. Defaults to False.
+
+    Returns:
+        np.ndarray: The resulting mask array.
+    """
     return to_mask(
         base_load_image(image_path=image) if isinstance(image, Path) else image,
         mask_type=is_mask,
@@ -46,7 +55,15 @@ LOSSES: dict = {
 
 
 class SegmentationEvaluator:
+    """Evaluate predicted segment masks against ground truth."""
+
     def __init__(self, model, transform=None) -> None:
+        """Create the evaluator.
+
+        Args:
+            model: A segmenter exposing ``predict``.
+            transform: Optional image transform. Defaults to None.
+        """
         self.model = model
         self.transform = transform
 
@@ -115,6 +132,11 @@ class SegmentationEvaluator:
 
 # MARK: Dataset
 class DiscSegmentationDataset(Dataset):
+    """Disc segmentation dataset of masked images.
+
+    Pairs each masked crop with its source image, applying optional augmentations.
+    """
+
     def __init__(
         self,
         images: list,
@@ -136,10 +158,23 @@ class DiscSegmentationDataset(Dataset):
         self.images = images
         self.masks = masks
 
-    def __len__(self):
+    def __len__(self) -> int:
+        """Return the number of samples.
+
+        Returns:
+            int: The sample count.
+        """
         return len(self.images)
 
     def __getitem__(self, idx) -> tuple:
+        """Return the sample at an index.
+
+        Args:
+            idx (int): The sample index.
+
+        Returns:
+            tuple: The image, or image and mask when masks are present.
+        """
         if self.masks is None:
             image = self.open_images(idx)
             if self.transform is not None:
@@ -172,9 +207,22 @@ class DiscSegmentationDataset(Dataset):
         return image, mask
 
     def raw_image(self, idx: int) -> np.ndarray:
+        """Return the raw image at an index.
+
+        Args:
+            idx (int): The sample index.
+
+        Returns:
+            np.ndarray: The raw image array.
+        """
         return load_image(self.images[idx])
 
     def to_dataframe(self) -> pd.DataFrame:
+        """Build a dataframe of image and mask paths.
+
+        Returns:
+            pd.DataFrame: The dataframe with file, image, and mask columns.
+        """
         return pd.DataFrame(
             data={
                 "file_name": [f.name for f in self.images],
@@ -190,6 +238,20 @@ class DiscSegmentationDataset(Dataset):
         background_type: str | tuple = "source",
         contours_thickness=10,
     ):
+        """Draw a sample overlaid with its mask.
+
+        Args:
+            index: The sample index.
+            foreground_type (str | tuple, optional): Foreground colour.
+                Defaults to "source".
+            background_type (str | tuple, optional): Background colour.
+                Defaults to "source".
+            contours_thickness (int, optional): Contour thickness.
+                Defaults to 10.
+
+        Returns:
+            np.ndarray: The overlay image.
+        """
         image, mask = self[index]
         mask[mask != 0] = 255
         return draw_mask(
@@ -203,6 +265,7 @@ class DiscSegmentationDataset(Dataset):
 
 # MARK: Model
 class DiscSegmenterNet(nn.Module):
+    """Trainable disc segmenter built on a segmentation-models architecture."""
 
     def __init__(
         self, architecture: str, encoder_name: str, transform: A.Compose | None = None
@@ -223,9 +286,22 @@ class DiscSegmenterNet(nn.Module):
         self.transform = transform
 
     def forward(self, x):
+        """Run the underlying segmentation model.
+
+        Args:
+            x: Input tensor batch.
+
+        Returns:
+            The model output logits tensor.
+        """
         return self.model(x)
 
     def to_logger(self) -> dict:
+        """Return the model's logger-relevant attributes.
+
+        Returns:
+            dict: The architecture, encoder name, and threshold.
+        """
         return {
             k: getattr(self, k) for k in ["architecture", "encoder_name", "threshold"]
         }
@@ -283,6 +359,15 @@ class DiscSegmenterNet(nn.Module):
         )
 
     def logits(self, image, device=None):
+        """Compute raw logits for an image.
+
+        Args:
+            image: An image or path to an image.
+            device (optional): Target device. Defaults to the auto-detected device.
+
+        Returns:
+            np.ndarray: The raw logit array.
+        """
         return (
             self(
                 self.transform(image=load_image(image))["image"]
@@ -297,11 +382,31 @@ class DiscSegmenterNet(nn.Module):
         )
 
     def probabilities(self, image, device=None):
+        """Compute sigmoid probabilities for an image.
+
+        Args:
+            image: An image or path to an image.
+            device (optional): Target device. Defaults to the auto-detected device.
+
+        Returns:
+            np.ndarray: The probability array.
+        """
         return torch.sigmoid(
             torch.from_numpy(self.logits(image=image, device=device))
         ).numpy()
 
     def predict(self, image, binary_mode=True, device=None):
+        """Predict a mask for an image.
+
+        Args:
+            image: An image or path to an image.
+            binary_mode (bool, optional): Return 0/1 integers when True.
+                Defaults to True.
+            device (optional): Target device. Defaults to the auto-detected device.
+
+        Returns:
+            np.ndarray: The predicted mask.
+        """
         result = np.where(
             self.probabilities(image=image, device=device) <= self.threshold,
             0,

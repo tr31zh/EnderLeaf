@@ -15,6 +15,11 @@ from src.common.draw_primitives import draw_seeds, draw_mask
 
 
 def get_predictor():
+    """Build and return a device-loaded SAM ``SamPredictor``.
+
+    Returns:
+        SamPredictor: The SAM predictor, moved to the best available device.
+    """
     sam = sam_model_registry["vit_h"](
         checkpoint=PT_CHECKPOINTS.joinpath("sam_vit_h_4b8939.pth")
     )
@@ -24,11 +29,30 @@ def get_predictor():
 
 
 def get_negative_prompts(size):
+    """Return corner point coordinates that seed SAM with negative labels.
+
+    Args:
+        size (int): Square image side length.
+
+    Returns:
+        list: Four ``[x, y]`` points near the four corners, inside the inset
+        border.
+    """
     b = int((size * (2**0.5 - 1)) / (4 * (2**0.5)))
     return [[b, b], [size - b, size - b], [b, size - b], [size - b, b]]
 
 
 def get_positive_prompts(size, b_factor: float = 3):
+    """Return point coordinates that seed SAM with positive (object) labels.
+
+    Args:
+        size (int): Square image side length.
+        b_factor (float, optional): Multiplier on the corner inset used to place
+            the four points around the center. Defaults to 3.
+
+    Returns:
+        list: Four ``[x, y]`` points around the image center.
+    """
     b = int((size * (2**0.5 - 1)) / (4 * (2**0.5))) * b_factor
     center = size // 2
     return [
@@ -40,12 +64,33 @@ def get_positive_prompts(size, b_factor: float = 3):
 
 
 def get_seeds(image):
+    """Build the point/label pairs used to seed a SAM prediction.
+
+    Args:
+        image (np.ndarray): The image to predict on.
+
+    Returns:
+        tuple: ``input_points`` (the negative corner points) and
+        ``input_labels`` (a list of ``1``s, one per point).
+    """
     _, width = image.shape[:2]
     pos_p = get_negative_prompts(width)
     return np.array(pos_p), np.array([1 for _ in range(len(pos_p))])
 
 
 def predict_image(predictor, image, multimask_output: bool = True):
+    """Run a SAM prediction on an image with corner point seeds.
+
+    Args:
+        predictor (SamPredictor): A prepared SAM predictor.
+        image (np.ndarray): The image to segment.
+        multimask_output (bool, optional): Ask SAM for multiple masks.
+            Defaults to True.
+
+    Returns:
+        tuple: ``masks``, ``scores``, ``logits`` from SAM and the index of the
+        highest-scoring mask.
+    """
     predictor.set_image(image)
     input_points, input_labels = get_seeds(image)
 
@@ -58,12 +103,32 @@ def predict_image(predictor, image, multimask_output: bool = True):
 
 
 def to_mask(mask, keep_background: bool = True):
+    """Convert a boolean/float mask to a uint8 mask.
+
+    Args:
+        mask (np.ndarray): The source mask.
+        keep_background (bool, optional): Invert the mask so the background is
+            the high value. Defaults to True.
+
+    Returns:
+        np.ndarray: A ``uint8`` mask with values in ``{0, 255}``.
+    """
     mask = np.where(mask.astype(int) == 0, 0, 255).astype(np.uint8)
     if keep_background is True:
         mask = 255 - mask
     return mask
 
 def to_bool(mask, keep_background: bool = True):
+    """Convert a mask to a boolean array.
+
+    Args:
+        mask (np.ndarray): The source mask.
+        keep_background (bool, optional): Invert the mask so the background is
+            the high value. Defaults to True.
+
+    Returns:
+        np.ndarray: A boolean mask.
+    """
     mask = np.where(mask == 0, False, True).astype(np.bool)
     if keep_background is True:
         mask = 255 - mask
@@ -73,6 +138,19 @@ def to_bool(mask, keep_background: bool = True):
 def predict_mask(
     predictor, image, keep_background: bool = True, multimask_output: bool = True
 ):
+    """Return the best-scoring SAM mask for an image as a uint8 mask.
+
+    Args:
+        predictor (SamPredictor): A prepared SAM predictor.
+        image (np.ndarray): The image to segment.
+        keep_background (bool, optional): Invert the mask to keep the
+            background. Defaults to True.
+        multimask_output (bool, optional): Ask SAM for multiple masks.
+            Defaults to True.
+
+    Returns:
+        np.ndarray: The uint8 mask of the highest-scoring prediction.
+    """
     masks, scores, logits, best_index = predict_image(
         predictor, image, multimask_output=multimask_output
     )
@@ -80,6 +158,19 @@ def predict_mask(
 
 
 def demo_prediction(image, masks, scores, logits, best_index):
+    """Build a figure visualizing a SAM prediction for debugging.
+
+    Args:
+        image (np.ndarray): The source image.
+        masks (np.ndarray): The SAM-predicted masks.
+        scores (np.ndarray): Per-mask confidence scores.
+        logits (np.ndarray): The raw mask logits.
+        best_index (int): Index of the best mask (ignored in favor of
+            ``argmax(scores)``).
+
+    Returns:
+        matplotlib.figure.Figure: The visualization figure.
+    """
     input_points, input_labels = get_seeds(image)
 
     best_idx = np.argmax(scores)

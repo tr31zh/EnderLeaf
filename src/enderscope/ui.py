@@ -7,7 +7,18 @@ from IPython.display import display
 from ipywidgets import widgets, Button, Layout, GridspecLayout, Output
 
 class Panel:
+    """Jupyter widget panel for manually driving a :class:`Stage`.
+
+    Lays out directional / home buttons plus six recordable positions (P1..P6)
+    that can be saved to and loaded from a ``positions.json`` file.
+    """
+
     def __init__(self, s):
+        """Build the widget grid and display it.
+
+        Args:
+            s (Stage): The stage to control; buttons issue moves through it.
+        """
         self.recording = False
         self.recorded_positions = [None for i in range(6)]
         self._pos_buttons = {}
@@ -49,6 +60,15 @@ class Panel:
         display(grid, self.output)
 
     def create_button(self, description, bcolor):
+        """Create a labeled, colored button wired to the click handler.
+
+        Args:
+            description (str): Text shown on the button.
+            bcolor (str): CSS color used for the button background.
+
+        Returns:
+            Button: The configured ipywidgets button.
+        """
         b = Button(
             description=description,
             style=dict(button_color=bcolor),
@@ -58,10 +78,21 @@ class Panel:
         return b
 
     def set_steps(self, xys, zs):
+        """Set the XY and Z step sizes used for directional moves.
+
+        Args:
+            xys (int): Step distance in mm for horizontal (X/Y) moves.
+            zs (int): Step distance in mm for vertical (Z) moves.
+        """
         self.xys = xys
         self.zs = zs
 
     def checkbox_changed(self, element):
+        """Toggle recording mode when the Record checkbox changes.
+
+        Args:
+            element (dict): Observation event with ``new``/``owner`` keys.
+        """
         if element["new"] == True:
             self.recording = True
             element["owner"].description = "Recording..."
@@ -70,6 +101,14 @@ class Panel:
             element["owner"].description = "Record"
 
     def on_button_clicked(self, b):
+        """Handle a click on any panel button.
+
+        Dispatches based on the button's label: ``Home``, a recorded position
+        (``P1``..``P6``), ``Save``, ``Open``, or a direction name.
+
+        Args:
+            b (Button): The ipywidgets button that was clicked.
+        """
         positions_path = os.path.join(os.getcwd(), "positions.json")
 
         if b.description == "Home":

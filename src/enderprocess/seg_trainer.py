@@ -51,6 +51,17 @@ def prepare_datasets(
     batch_size: int,
     image_scale: float,
 ) -> tuple:
+    """Create train/val datasets and dataloaders.
+
+    Args:
+        images (list): Source image paths.
+        masks (list): Ground truth mask paths.
+        batch_size (int): Batch size for the dataloaders.
+        image_scale (float): Image downscale factor.
+
+    Returns:
+        tuple: The train dataset, val dataset, train loader, and val loader.
+    """
     lcl_print("Creating datasets", log_print_mode=LOG_PRINT_MODE)
     df_ = pd.DataFrame(data={"image": images, "mask": masks})
     train, val = train_test_split(df_, test_size=0.2)
@@ -91,6 +102,19 @@ def prepare_model(
     learning_rate: float = 0.01,
     device: str = get_device(),
 ) -> tuple:
+    """Create the model, optimizer, criterion, and validation metrics.
+
+    Args:
+        architecture (str): Base segmentation architecture.
+        encoder_name (str): Encoder for the architecture.
+        model_aug (A.Compose): Model augmentation pipeline.
+        learning_rate (float, optional): Optimizer learning rate.
+            Defaults to 0.01.
+        device (str, optional): Target device. Defaults to auto-detected.
+
+    Returns:
+        tuple: The model, criterion, optimizer, and val metrics.
+    """
     lcl_print("Creating model", log_print_mode=LOG_PRINT_MODE)
     lcl_print(f"Device used: {get_device()}", log_print_mode=LOG_PRINT_MODE)
     model = DiscSegmenterNet(
@@ -119,9 +143,33 @@ def prepare_trainer(
     val_loader,
     log_progress: bool = True,
 ):
+    """Build the training and validation ignite engines.
+
+    Args:
+        model: The model to train.
+        criterion: The loss criterion.
+        optimizer: The optimizer.
+        device: Target device.
+        val_metrics: Mapping of metric name to ignite metric.
+        train_loader: Training dataloader.
+        val_loader: Validation dataloader.
+        log_progress (bool, optional): Enable progress bars. Defaults to True.
+
+    Returns:
+        tuple: The trainer and validation evaluator engines.
+    """
     lcl_print("Adding loops", log_print_mode=LOG_PRINT_MODE)
 
     def train_step(engine, batch):
+        """Run a single training step.
+
+        Args:
+            engine: The ignite training engine.
+            batch: The (image, mask) batch.
+
+        Returns:
+            float: The training loss value.
+        """
         model.train()
         optimizer.zero_grad()
         x, y = batch[0].to(device), batch[1].to(device)
@@ -134,6 +182,15 @@ def prepare_trainer(
     trainer = Engine(train_step)
 
     def validation_step(engine, batch):
+        """Run a single validation step.
+
+        Args:
+            engine: The ignite validation engine.
+            batch: The (image, mask) batch.
+
+        Returns:
+            tuple: The predictions and targets.
+        """
         model.eval()
         with torch.no_grad():
             x, y = batch[0].to(device), batch[1].to(device)
@@ -150,6 +207,11 @@ def prepare_trainer(
 
     @trainer.on(Events.EPOCH_COMPLETED)
     def log_validation_results(trainer):
+        """Run validation and log metrics after each epoch.
+
+        Args:
+            trainer: The training engine.
+        """
         val_evaluator.run(val_loader)
         metrics = val_evaluator.state.metrics
         lcl_print(
@@ -159,6 +221,11 @@ def prepare_trainer(
 
     @trainer.on(Events.EPOCH_COMPLETED)
     def memory_fixes(trainer):
+        """Free MPS memory after each epoch on Apple Silicon.
+
+        Args:
+            trainer: The training engine.
+        """
         if device == "mps" and torch.backends.mps.is_built() is True:
             torch.mps.empty_cache()
             torch.clear_autocast_cache()
@@ -172,6 +239,14 @@ def prepare_trainer(
 
 # Score function to return current value of any metric we defined above in val_metrics
 def score_function(engine):
+    """Return the negated loss as the checkpoint score.
+
+    Args:
+        engine: The ignite engine to read metrics from.
+
+    Returns:
+        float: The negated loss value.
+    """
     return -engine.state.metrics["loss"]
 
 
@@ -182,6 +257,17 @@ def add_checkpoint_saving(
     checkpoints_n_saved: int = 1,
     score_function=score_function,
 ):
+    """Attach best-model checkpoint saving to the validation evaluator.
+
+    Args:
+        trainer: The training engine.
+        model: The model to checkpoint.
+        val_evaluator: The validation evaluator.
+        checkpoints_n_saved (int, optional): Number of best checkpoints to keep.
+            Defaults to 1.
+        score_function (optional): Score function for ranking checkpoints.
+            Defaults to :func:`score_function`.
+    """
     lcl_print("Checkpoint saving", log_print_mode=LOG_PRINT_MODE)
     # Checkpoint to store n_saved best models wrt score function
     PT_TMP_CHK_IGNITE.joinpath(TMP_IGNITE_CHKPT_NAME).unlink(missing_ok=True)
@@ -210,6 +296,18 @@ def add_early_stopper(
     early_stoper_patience: int = 10,
     early_stoper_min_delta: float = 0,
 ):
+    """Attach early stopping to the validation evaluator.
+
+    Args:
+        trainer: The training engine.
+        val_evaluator: The validation evaluator.
+        score_function (optional): Score function for ranking.
+            Defaults to :func:`score_function`.
+        early_stoper_patience (int, optional): Patience in epochs.
+            Defaults to 10.
+        early_stoper_min_delta (float, optional): Minimum improvement delta.
+            Defaults to 0.
+    """
     lcl_print("Early stopper", log_print_mode=LOG_PRINT_MODE)
 
     early_stopper = EarlyStopping(
@@ -222,6 +320,14 @@ def add_early_stopper(
 
 
 def add_lr_scheduler(trainer, optimizer, step_size: int, gamma: float):
+    """Attach a step LR scheduler to the training engine.
+
+    Args:
+        trainer: The training engine.
+        optimizer: The optimizer.
+        step_size (int): LR step interval.
+        gamma (float): LR decay factor.
+    """
     lcl_print("LR scheduler", log_print_mode=LOG_PRINT_MODE)
     trainer.add_event_handler(
         Events.EPOCH_COMPLETED,
@@ -230,6 +336,13 @@ def add_lr_scheduler(trainer, optimizer, step_size: int, gamma: float):
 
 
 def log_csv(df, name, folder_name):
+    """Write a dataframe to a CSV and log it as a MLflow artifact.
+
+    Args:
+        df (pd.DataFrame): The dataframe to write.
+        name (str): Base file name.
+        folder_name (str): MLflow artifact subfolder.
+    """
     write_dataframe(df=df, path=PT_TMP_CHK_IGNITE.joinpath(name + ".csv"))
     mlflow.log_artifact(PT_TMP_CHK_IGNITE.joinpath(name + ".csv"), folder_name)
 
@@ -243,6 +356,20 @@ def add_logger(
     val: DiscSegmentationDataset,
     val_evaluator,
 ):
+    """Create and attach the MLflow logger to the engines.
+
+    Args:
+        trainer: The training engine.
+        model (DiscSegmenterNet): The model being trained.
+        logged_params: Experiment parameters to log.
+        optimizer: The optimizer.
+        train (DiscSegmentationDataset): Training dataset.
+        val (DiscSegmentationDataset): Validation dataset.
+        val_evaluator: The validation evaluator.
+
+    Returns:
+        MLflowLogger: The configured MLflow logger.
+    """
     lcl_print("Creating logger", log_print_mode=LOG_PRINT_MODE)
     # Set experiment
     mlflow.set_experiment("LD_SEGMENT")
@@ -291,6 +418,11 @@ def add_logger(
     # Log learning rate
     @trainer.on(Events.ITERATION_COMPLETED)
     def log_learning_rate(engine):
+        """Log the current learning rate after each iteration.
+
+        Args:
+            engine: The training engine.
+        """
         mlflow.log_metric(
             key="learning_rate",
             value=optimizer.param_groups[0]["lr"],
@@ -299,6 +431,11 @@ def add_logger(
 
     @trainer.on(Events.EPOCH_COMPLETED)
     def log_prediction_demo(engine):
+        """Log a prediction demo image after each epoch.
+
+        Args:
+            engine: The training engine.
+        """
         mlflow.log_image(
             image=model.demo_probabilities([val.raw_image(i) for i in range(4)]),
             artifact_file=f"images/epoch_{engine.state.epoch}_demo.png",
@@ -315,6 +452,17 @@ def upload_model_to_logger(
     device: str = get_device(),
     log_progress: bool = True,
 ):
+    """Evaluate the model and log it, metrics, and artifacts to MLflow.
+
+    Args:
+        model (DiscSegmenterNet): The trained model.
+        mlf_logger (MLflowLogger): The MLflow logger.
+        scale (int): Image downscale factor.
+        val_dataset (DiscSegmentationDataset): Validation dataset.
+        device (str, optional): Target device. Defaults to auto-detected.
+        log_progress (bool, optional): Enable progress feedback.
+            Defaults to True.
+    """
     lcl_print("Uploading model", log_print_mode=LOG_PRINT_MODE)
     state_dict = torch.load(PT_TMP_CHK_IGNITE.joinpath(TMP_IGNITE_CHKPT_NAME))
     model.load_state_dict(state_dict)
@@ -391,6 +539,35 @@ def train_model(
     lr_scheduler_gamma: float = 0.9,
     log_progress: bool = True,
 ) -> DiscSegmenterNet:
+    """Train a disc segmenter and log the run to MLflow.
+
+    Args:
+        images (list): Source image paths.
+        masks (list): Ground truth mask paths.
+        batch_size (int, optional): Batch size. Defaults to 64.
+        max_epochs (int, optional): Maximum training epochs. Defaults to 1000.
+        architecture (str, optional): Base segmentation architecture.
+            Defaults to "Unet".
+        encoder_name (str, optional): Encoder for the architecture.
+            Defaults to "resnet34".
+        scale (int, optional): Image downscale factor. Defaults to 32.
+        checkpoints_n_saved (int, optional): Best checkpoints to keep.
+            Defaults to 1.
+        learning_rate (float, optional): Optimizer learning rate.
+            Defaults to 0.01.
+        early_stoper_patience (int, optional): Early-stopping patience.
+            Defaults to 10.
+        early_stoper_min_delta (float, optional): Early-stopping min delta.
+            Defaults to 0.
+        lr_scheduler_step (int, optional): LR scheduler step. Defaults to -1.
+        lr_scheduler_gamma (float, optional): LR scheduler gamma.
+            Defaults to 0.9.
+        log_progress (bool, optional): Enable progress feedback.
+            Defaults to True.
+
+    Returns:
+        DiscSegmenterNet: The trained model.
+    """
     lcl_print("Train arguments:", log_print_mode=LOG_PRINT_MODE)
     arguments = locals()
     device = get_device()
@@ -533,4 +710,12 @@ def train_model(
 
 
 def get_model(run_id) -> DiscSegmenterNet:
+    """Load a trained segmenter from a MLflow run.
+
+    Args:
+        run_id: The MLflow run id.
+
+    Returns:
+        DiscSegmenterNet: The loaded model.
+    """
     return mlflow.pytorch.load_model(f"runs:/{run_id}/model")

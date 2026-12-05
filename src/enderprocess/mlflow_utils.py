@@ -18,6 +18,11 @@ def get_experiments() -> list:
 
 
 def get_exp_names() -> list[str]:
+    """Return the names of all MLflow experiments in the store.
+
+    Returns:
+        list[str]: Experiment names.
+    """
     return [e.name for e in get_experiments()]
 
 
@@ -118,4 +123,12 @@ def get_dataset(run_id: str, name: str) -> pd.DataFrame:
 
 
 def get_val_results(run_id: str) -> pd.DataFrame:
+    """Load the validation-results dataset from a run.
+
+    Args:
+        run_id (str): The MLflow run identifier.
+
+    Returns:
+        pd.DataFrame: The ``val_res`` dataset, or ``None`` if absent.
+    """
     return get_dataset(run_id, "val_res")

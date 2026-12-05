@@ -14,6 +14,13 @@ except:
     sim_needed = True
 
     class board(Enum):
+        """Fallback board enum used when CircuitPython's ``board`` is unavailable.
+
+        Attributes:
+            D18 (str): GPIO pin for the 16-LED ``groov_led`` ring.
+            D23 (str): GPIO pin for the 12-LED ``hobby_led`` ring.
+        """
+
         D18 = "d18"
         D23 = "d23"
 
@@ -42,6 +49,13 @@ default_leds = {
 
 
 class Enderlights:
+    """Drive a NeoPixel LED ring from the Raspberry Pi GPIO.
+
+    Falls back to a NumPy simulation (``sim_needed``) when the CircuitPython
+    ``board``/``neopixel`` modules are unavailable, so the ring can be exercised
+    off-Pi during development.
+    """
+
     def __init__(
         self,
         led_data: LedData = LedData(pin=board.D18, led_count=16),

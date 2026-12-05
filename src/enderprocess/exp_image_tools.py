@@ -30,10 +30,28 @@ from src.enderprocess.segment_leaf_disc import get_predictor, predict_mask
 
 
 def is_file_ok(path_to_images, file_name):
+    """Check that an image file exists in an images folder.
+
+    Args:
+        path_to_images: The images folder.
+        file_name (str): The image file name.
+
+    Returns:
+        bool: True when the file exists.
+    """
     return Path(path_to_images).joinpath(file_name).is_file()
 
 
 def get_metadata(src_path: str, inoc: list | None = None) -> pd.DataFrame:
+    """Load and clean job-data metadata for one or more inocula.
+
+    Args:
+        src_path (str): The job_data source folder.
+        inoc (list | None, optional): Inocula to keep. Defaults to None.
+
+    Returns:
+        pd.DataFrame: The cleaned, sorted metadata dataframe.
+    """
     # Load data
     df = (
         pd.concat(
@@ -83,6 +101,26 @@ def add_leaf_disc(
     ),
     debug: bool = False,
 ):
+    """Merge a cycle's images and crop the leaf disc.
+
+    Args:
+        df_leaf_disc (pd.DataFrame): The four rows of one leaf disc cycle.
+        merge_method (ImageMergeMethod, optional): Merge method.
+            Defaults to RGB.
+        color_space (str, optional): Colour space for circle detection.
+            Defaults to "hsv".
+        channel (str, optional): Channel to use for detection. Defaults to "s".
+        resize_factor (int, optional): Detection downscale factor.
+            Defaults to 4.
+        min_accu (float, optional): Minimum detection accuracy.
+            Defaults to 0.10.
+        fall_back (dict, optional): Fallback detection parameters.
+            Defaults to yiq/y, resize 8.
+        debug (bool, optional): Collect debug data. Defaults to False.
+
+    Returns:
+        The cropped image, mean metadata, and debug data; or an error string.
+    """
     try:
         frist_row = df_leaf_disc.iloc[0]
         file_name = f"{frist_row.exp}#I{frist_row.inoc}#P{frist_row.plate}#R{frist_row.row}#C{frist_row.col}#{int(frist_row.cycle_id)}"
@@ -188,6 +226,16 @@ def add_leaf_disc(
 def create_leaf_discs(
     metadata: pd.DataFrame, path_to_csv: Path, segment_images: bool = True
 ) -> dict:
+    """Merge, crop, and segment every leaf disc cycle in the metadata.
+
+    Args:
+        metadata (pd.DataFrame): The metadata with one row per image.
+        path_to_csv (Path): Output CSV for the segmented data.
+        segment_images (bool, optional): Run segmentation. Defaults to True.
+
+    Returns:
+        dict: The segmented data and a dataframe of errors.
+    """
     errors = {"error": [], "file_name": [], "cycle_id": [], "step": []}
     predictor = get_predictor()
 
@@ -318,14 +366,44 @@ def create_leaf_discs(
 
 
 def get_inocs(df, exp):
+    """List the inocula of an experiment.
+
+    Args:
+        df: The metadata dataframe.
+        exp: The experiment name.
+
+    Returns:
+        list: The sorted unique inocula.
+    """
     return list(df[df.exp == exp].inoc.sort_values().unique())
 
 
 def get_dates(df, exp, inoc):
+    """List the dates of an experiment and inoculum.
+
+    Args:
+        df: The metadata dataframe.
+        exp: The experiment name.
+        inoc: The inoculum.
+
+    Returns:
+        list: The sorted unique dates.
+    """
     return list(df[(df.exp == exp) & (df.inoc == inoc)].date.sort_values().unique())
 
 
 def get_plates(df, exp, inoc, date):
+    """List the plates of an experiment, inoculum, and date.
+
+    Args:
+        df: The metadata dataframe.
+        exp: The experiment name.
+        inoc: The inoculum.
+        date: The date.
+
+    Returns:
+        list: The sorted unique plates.
+    """
     return list(
         df[(df.exp == exp) & (df.inoc == inoc) & (df.date == date)]
         .plate.sort_values()
@@ -334,6 +412,16 @@ def get_plates(df, exp, inoc, date):
 
 
 def draw_circles(image, circles, thickness=12):
+    """Overlay accepted and discarded circles on an image.
+
+    Args:
+        image: The source image.
+        circles: The circle detection result.
+        thickness (int, optional): Outline thickness. Defaults to 12.
+
+    Returns:
+        np.ndarray: The image with circles drawn.
+    """
     out = image.copy()
     for _, cx, cy, r in circles["accepted"]:
         out = cv2.circle(out, (cx, cy), r, (0, 0, 0), thickness=thickness)
@@ -352,7 +440,21 @@ def get_leaf_disc_reviewer(
     resize_factor=4,
     min_accu=0.10,
 ) -> pn.Column:
+    """Build a Panel reviewer widget for inspecting leaf discs.
 
+    Args:
+        df (pd.DataFrame): The metadata dataframe.
+        fix_index (bool, optional): Swap raw ``row``/``col``. Defaults to True.
+        color_space (str, optional): Detection colour space. Defaults to "hsv".
+        channel (str, optional): Detection channel. Defaults to "s".
+        resize_factor (int, optional): Detection downscale factor.
+            Defaults to 4.
+        min_accu (float, optional): Minimum detection accuracy.
+            Defaults to 0.10.
+
+    Returns:
+        pn.Column: The reviewer column widget.
+    """
     if fix_index is True:
         row = df.col
         col = df.row
@@ -404,6 +506,11 @@ def get_leaf_disc_reviewer(
 
     @pn.depends(sel_color_space.param.value, watch=True)
     def on_color_space_changed(cs):
+        """Update the channel options when the colour space changes.
+
+        Args:
+            cs: The selected colour space.
+        """
         sel_channel.options = COLOR_SPACES[cs]
         sel_channel.value = COLOR_SPACES[cs][0]
 
@@ -437,6 +544,20 @@ def get_leaf_disc_reviewer(
         min_accu,
         factor,
     ):
+        """Rebuild the cycle preview when any selection changes.
+
+        Args:
+            exp: The selected experiment.
+            inoc: The selected inoculum.
+            date: The selected date.
+            plate: The selected plate.
+            row: The selected row.
+            col: The selected column.
+            color_space: The selected detection colour space.
+            channel: The selected detection channel.
+            min_accu: The minimum detection accuracy.
+            factor: The detection resize factor.
+        """
         df_ = df[
             (df.exp == exp)
             & (df.inoc == inoc)
@@ -540,6 +661,20 @@ def get_plate(
     plate_number: int | None = None,
     fix_index: bool = True,
 ):
+    """Filter a metadata dataframe down to a single plate.
+
+    Args:
+        df (pd.DataFrame): The metadata dataframe.
+        exp (str | None, optional): Experiment to filter by. Defaults to None.
+        inoc (int | None, optional): Inoculum to filter by. Defaults to None.
+        date (str | None, optional): Date to filter by. Defaults to None.
+        plate_number (int | None, optional): Plate to filter by.
+            Defaults to None.
+        fix_index (bool, optional): Swap raw ``row``/``col``. Defaults to True.
+
+    Returns:
+        pd.DataFrame: The filtered dataframe.
+    """
     if exp is not None:
         df = df[df.exp == exp]
     if inoc is not None:
@@ -554,6 +689,17 @@ def get_plate(
 
 
 def draw_plate(df: pd.DataFrame, kind: str, fig_size=(18, 18), font_size=12):
+    """Draw a 9×9 plate grid figure from a metadata dataframe.
+
+    Args:
+        df (pd.DataFrame): The plate metadata rows.
+        kind (str): "raw" or "segmented" image source.
+        fig_size (tuple, optional): Figure size. Defaults to (18, 18).
+        font_size (int, optional): Label font size. Defaults to 12.
+
+    Returns:
+        Figure: The plate grid figure.
+    """
     fig = Figure(figsize=fig_size)
     axii = fig.subplots(nrows=9, ncols=9)
     padder = A.PadIfNeeded(min_height=1024, min_width=1024)
@@ -601,6 +747,16 @@ def draw_plate(df: pd.DataFrame, kind: str, fig_size=(18, 18), font_size=12):
 def save_plates(
     df: pd.DataFrame, dst_path: Path, kind: str = "raw", fig_size=(18, 18), font_size=12
 ):
+    """Save one plate grid figure per job timestamp.
+
+    Args:
+        df (pd.DataFrame): The metadata dataframe with a ``job_ts`` column.
+        dst_path (Path): Output folder for the figures.
+        kind (str, optional): "raw" or "segmented" image source.
+            Defaults to "raw".
+        fig_size (tuple, optional): Figure size. Defaults to (18, 18).
+        font_size (int, optional): Label font size. Defaults to 12.
+    """
     ensure_folder(dst_path)
     for job_ts in tqdm(df.job_ts.unique()):
         df_plate = df[df.job_ts == job_ts]
@@ -613,6 +769,14 @@ def save_plates(
 
 
 def get_plate_reviewer(df) -> pn.Column:
+    """Build a Panel reviewer widget for inspecting plate grids.
+
+    Args:
+        df (pd.DataFrame): The metadata dataframe.
+
+    Returns:
+        pn.Column: The plate reviewer column widget.
+    """
     sel_pv_exp = pn.widgets.Select(
         name="Experiment", options=list(df.exp.unique()), width=150
     )
@@ -639,21 +803,42 @@ def get_plate_reviewer(df) -> pn.Column:
 
     @pn.depends(sel_pv_exp.param.value, watch=True)
     def on_exp_changed(exp):
+        """Refresh the inoc, date, and plate options when the experiment changes.
+
+        Args:
+            exp: The selected experiment.
+        """
         sel_pv_inoc.options = get_inocs(df, exp)
         sel_pv_date.options = get_dates(df, exp, sel_pv_inoc.value)
         sel_pv_plate.options = get_plates(df, exp, sel_pv_inoc.value, sel_pv_date.value)
 
     @pn.depends(sel_pv_inoc.param.value, watch=True)
     def on_inoc_changed(inoc):
+        """Refresh the date and plate options when the inoculum changes.
+
+        Args:
+            inoc: The selected inoculum.
+        """
         sel_pv_date.options = get_dates(df, sel_pv_exp.value, inoc)
         sel_pv_plate.options = get_plates(df, sel_pv_exp.value, inoc, sel_pv_date.value)
 
     @pn.depends(sel_pv_date.param.value, watch=True)
     def on_date_changed(date):
+        """Refresh the plate options when the date changes.
+
+        Args:
+            date: The selected date.
+        """
         sel_pv_plate.options = get_plates(df, sel_pv_exp.value, sel_pv_inoc.value, date)
 
     @pn.depends(sel_pv_plate.param.value, sel_pv_draw_mode.param.value, watch=True)
     def on_plate_changed(plate, draw_mode):
+        """Redraw the plate grid when the plate or draw mode changes.
+
+        Args:
+            plate: The selected plate.
+            draw_mode: The selected drawing mode ("raw" or "segmented").
+        """
         ls_pv_working.visible = True
         try:
             plt_pv_fixed_plate.object = draw_plate(
