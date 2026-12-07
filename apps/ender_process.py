@@ -32,9 +32,11 @@ view_annotate = SelectableView("Annotate", ft.Icons.TAG, ft.Icons.TAG_OUTLINED)
 view_train = SelectableView(
     "Train", ft.Icons.MODEL_TRAINING, ft.Icons.MODEL_TRAINING_OUTLINED
 )
-view_predict = SelectableView("Predict", ft.Icons.INSIGHTS, ft.Icons.INSIGHTS_OUTLINED)
+view_predict = SelectableView(
+    "Predict", ft.Icons.BATCH_PREDICTION, ft.Icons.BATCH_PREDICTION_OUTLINED
+)
 view_visualize = SelectableView(
-    "Visualize", ft.Icons.SHOW_CHART, ft.Icons.SHOW_CHART_OUTLINED
+    "Visualize", ft.Icons.SCATTER_PLOT, ft.Icons.SCATTER_PLOT_OUTLINED
 )
 view_send = SelectableView("Send", ft.Icons.SEND, ft.Icons.SEND_OUTLINED)
 view_clean = SelectableView(

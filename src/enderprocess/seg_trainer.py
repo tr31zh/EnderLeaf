@@ -30,7 +30,7 @@ from mlflow.entities import RunStatus
 
 from src.common.consts import PT_TMP_CHK_IGNITE
 from src.common.enums import AugKind, LogPrintMode
-from src.enderprocess.ml_utils import get_augmentations, get_device
+from src.enderprocess.utils_ml import get_augmentations, get_device
 from src.common.utils_file import write_dataframe
 from src.common.utils_train import lcl_print
 from src.enderprocess.seg_models import (

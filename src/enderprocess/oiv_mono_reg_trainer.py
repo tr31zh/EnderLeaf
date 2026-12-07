@@ -45,7 +45,7 @@ from src.common.enums import (
     get_dst_mode,
 )
 from src.common.consts import PT_TMP_CHK_IGNITE, TMP_IGNITE_CHKPT_NAME, PT_ROOT
-from src.enderprocess.ml_utils import get_device
+from src.enderprocess.utils_ml import get_device
 from src.common.utils_file import write_dataframe
 from src.common.utils_train import lcl_print
 from src.enderprocess.oiv_models import OivModel, OivDataset

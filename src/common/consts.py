@@ -114,18 +114,26 @@ PT_ADDONS = PT_ROOT.joinpath("addons")
 PT_CONF = PT_ADDONS.joinpath("conf")
 PT_ADDRESSES = PT_CONF.joinpath("addresses.json")
 
-PT_DATA = PT_ROOT.joinpath("data")
-PT_NODE_OUTPUT = PT_DATA.joinpath("node_output")
-PT_NODE_RECEIVED = PT_DATA.joinpath("received")
+# Data
+PT_EXP_DATA = PT_ROOT.joinpath("experiment_data")
+# Node output
+PT_NODE_OUTPUT = PT_EXP_DATA.joinpath("node_output")
+# Received
+PT_NODE_RECEIVED = PT_EXP_DATA.joinpath("received")
 PT_NR_IMAGES = PT_NODE_RECEIVED.joinpath("images")
-PT_NR_JDATA = PT_NODE_RECEIVED.joinpath("job_data")
-PT_NODE_VALIDATED = PT_DATA.joinpath("validated")
+PT_NR_JDATA = PT_NODE_RECEIVED.joinpath("metadata")
+# Validated
+PT_NODE_VALIDATED = PT_EXP_DATA.joinpath("validated")
 PT_NV_IMAGES = PT_NODE_VALIDATED.joinpath("images")
-PT_NV_JDATA = PT_NODE_VALIDATED.joinpath("job_data")
+PT_NV_JDATA = PT_NODE_VALIDATED.joinpath("metadata")
+# Processed
+PT_NODE_PROCESSED = PT_EXP_DATA.joinpath("processed")
+PT_NP_IMAGES = PT_NODE_PROCESSED.joinpath("images")
+PT_NP_JDATA = PT_NODE_PROCESSED.joinpath("metadata")
 
 # EnderProcess
 PT_NO_IMAGES = PT_NODE_OUTPUT.joinpath("images")
-PT_NO_JDATA = PT_NODE_OUTPUT.joinpath("job_data")
+PT_NO_JDATA = PT_NODE_OUTPUT.joinpath("metadata")
 
 PT_DATASETS = PT_ROOT.joinpath("datasets")
 PT_TMP = PT_ROOT.joinpath("temp")

@@ -122,7 +122,7 @@ bridging from the current **Panel** widgets (the interim UI) toward Flet.
   `(A|B|C, col 1)` are invalid. If the GUI shows plate/cycle data, honour these
   (as the Panel reviewers already do).
 - **MLflow model loading:** expose "pick best run" via
-  `mlflow_utils.get_runs(...)` + `get_model(run_id)`; do not read raw
+  `utils_mlflow.get_runs(...)` + `get_model(run_id)`; do not read raw
   checkpoints in the UI.
 - **No test suite / no CI.** Validate the GUI manually with `flet run` and by
   comparing behaviour against the Panel reviewers.

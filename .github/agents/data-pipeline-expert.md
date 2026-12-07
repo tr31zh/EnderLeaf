@@ -35,7 +35,7 @@ the prototype being [`notebooks/ep_data_handler.ipynb`](../../notebooks/ep_data_
 8. **Review** — `draw_plate`, `review_leaf_disc` (debug tile), and
    `Process All` loops every CSV reporting errors.
 
-## Metadata handling — `src/exp_data_tools.py`
+## Metadata handling — `src/utils_exp.py`
 
 - **`fix_indexing(df)`** swaps `row`/`col` on raw EnderLeaf metadata — call it
   first, it is load-bearing.

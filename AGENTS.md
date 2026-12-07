@@ -89,8 +89,10 @@ tree. **`src/common/` is the shared foundation; everything else imports from it.
 - **`src/common/`** — **shared units merged from both projects** (see
   [Recent changes & WIP state](#recent-changes--wip-state)). Currently: `consts.py`
   (paths, colors, time formats, focus methods, ML scalars), `enums.py` (the whole
-  domain vocabulary for **both** sides), `image.py` (IO/masks/Hough merging/
-  morphology + acquisition crop helpers), `draw.py` (plotting), and the split
+  domain vocabulary for **both** sides), and the image/draw split —
+  `image_proc.py` (IO/masks/Hough/merging/morphology/crop/embed + acquisition crop
+  helpers), `draw_primitives.py` (color helpers, `draw_mask`, circle/seed drawing,
+  image tiling), `plotting.py` (matplotlib/plotly/seaborn figures). Plus the split
   `utils_file.py` (was `tools.py` + `file_utils.py`), `utils_shape.py` (`Circle`/
   `Rectangle`), `utils_time.py`, `utils_train.py`.
 - **`src/enderleaf/`** — the **acquisition** layer (the fork's product logic): the
@@ -108,7 +110,7 @@ tree. **`src/common/` is the shared foundation; everything else imports from it.
 
 **All first-party imports are absolute, rooted at the repo root** — e.g.
 `from src.common.consts import PT_NODE_OUTPUT`, `from src.enderscope.bed import
-bed`, `from src.enderprocess.ml_utils import get_device`. The **repo root must be
+bed`, `from src.enderprocess.utils_ml import get_device`. The **repo root must be
 on `sys.path`** for these to resolve. The `apps/*.py` entry points achieve this by
 `sys.path.append(<repo root>)` + `os.chdir(<repo root>)` at the top of the file
 (they compute the root as `Path(__file__).parent.parent`); notebooks do `%cd ..`.
@@ -157,7 +159,7 @@ All in `src/enderleaf/enderleaf_ctrl.py`:
 5. Acquisition **does not merge or process the 4 images** — that downstream work
    (reflection removal via per-channel `MIN` merging, segmentation, and resistance
    scoring) is done by **`src/enderprocess/`**. Note that merge helpers live in
-   `src/common/image.py` (`merge_images` / `merge_images_channels`) with
+   `src/common/image_proc.py` (`merge_images` / `merge_images_channels`) with
    `ImageMergeMode`/`ImageMergeMethod` in `src/common/enums.py`, but they are
    **not part of the acquisition pipeline** — keep that in mind when editing.
 
@@ -195,13 +197,13 @@ data-pipeline / UI briefs.
 
 | Path | Purpose |
 | --- | --- |
-| `src/common/` | **Shared foundation (merged from both projects).** `consts.py` (paths/colors/time/focus/ML scalars), `enums.py` (whole domain vocabulary, both sides), `image.py` (IO/masks/Hough/merging/morphology), `draw.py` (plotting), `utils_file.py` (was `tools.py`+`file_utils.py`), `utils_shape.py` (`Circle`/`Rectangle`), `utils_time.py`, `utils_train.py`. |
+| `src/common/` | **Shared foundation (merged from both projects).** `consts.py` (paths/colors/time/focus/ML scalars), `enums.py` (whole domain vocabulary, both sides), `image_proc.py` (IO/masks/Hough/merging/morphology/crop/embed), `draw_primitives.py` (color helpers, `draw_mask`, circle/seed drawing, tiling), `plotting.py` (matplotlib/plotly/seaborn figures), `utils_file.py` (was `tools.py`+`file_utils.py`), `utils_shape.py` (`Circle`/`Rectangle`), `utils_time.py`, `utils_train.py`. |
 | `src/enderleaf/` | **Acquisition layer** — controller (`enderleaf_ctrl.py`), QR (`qr_reader.py`), focus metrics (`focus_metrics.py`), off-Pi `dummy_camera.py`, socket protocol (`socket_message.py`), and the legacy Panel UI (`enderleaf_ui.py`). |
 | `src/enderprocess/` | **Processing layer (formerly `EnderLeafMl`).** See [Key `src/enderprocess/` modules](#key-srcenderprocess-modules). |
 | `src/enderscope/` | **Inherited Enderscope base** — serial/async stage control (`serial.py`, `async_serial.py`), bed geometry (`bed.py`), scan patterns (`scan_patterns.py`), LED-ring drivers, Panel UI (`ui.py`). EnderLeaf uses **`enderlights_pi.py`** (NeoPixel ring driven from the Pi GPIO); `enderlights.py` (Arduino) is base-only and **not used**. It imports `CardinalPoint` from `src/common/enums` — keep the base depending on `common`, never on `enderleaf`. Treated mostly as a stable base; prefer fixing the fork/processing layers before changing this. |
 | `apps/` | **Runnable entry points** — `enderleaf_node.py` (node websocket server, was `ws_node.py`), `enderleaf_main.py` (Flet UI, was `ws_ui.py`), `launch_demo_nodes.py`, and the launch `.sh` scripts (`launch_node.sh`, `launch_ui.sh`, `launch_web_ui.sh`). Each entry point appends the repo root to `sys.path` and `chdir`s to it, so the absolute `src.*` imports resolve. |
 | `datasets/` | **ML training data (was `data_in/` in `EnderLeafMl`).** `csv/` (per-exp datasets), `excels/`, `images/` (`cropped/`, `masks/`, `sam_masks/`, `segmented/`, `inaturalist/`). Path constants are `PT_DATASETS`/`PT_DS_*`/`PT_DS_CSVS`/`PT_DS_EXCELS` in `src/common/consts.py`. |
-| `data/` | **Acquisition handoff + per-node output, not a source tree.** `node_output/` is where each node writes acquired images/metadata (`data/node_output/images/<exp>/<inoc>/`, `data/node_output/job_data/<exp>/<inoc>/`); `received/` holds the raw SFTP download; once content-verified a file is atomically moved to `validated/` (and deleted from the source node's `node_output/`). `validated/` is what `src/enderprocess/` reads. Paths come from `PT_DATA`/`PT_NODE_OUTPUT`/`PT_NODE_RECEIVED`/`PT_NODE_VALIDATED`. |
+| `data/` | **Acquisition handoff + per-node output, not a source tree.** `node_output/` is where each node writes acquired images/metadata (`data/node_output/images/<exp>/<inoc>/`, `data/node_output/job_data/<exp>/<inoc>/`); `received/` holds the raw SFTP download; once content-verified a file is atomically moved to `validated/` (and deleted from the source node's `node_output/`). `validated/` is what `src/enderprocess/` reads. Paths come from `PT_EXP_DATA`/`PT_NODE_OUTPUT`/`PT_NODE_RECEIVED`/`PT_NODE_VALIDATED`. |
 | `checkpoints/` | Pretrained weights (`sam_vit_h_4b8939.pth`, `mae_pretrain_vit_{base,large,huge}.pth`). Large, git-ignored. |
 | `addons/` | Non-Python assets: `conf/addresses.json` (node config, **per-installation, git-ignored** — copy `addresses.sample.json`), `diagrams/` (drawio), `freecad/` (`.FCStd`, `.step`, `.gcode`), `enderlights/enderlights.ino` (Arduino firmware, **no longer used** — the LED ring is driven from the Pi GPIO via `enderlights_pi.py`), `tests/path2.gcode` (G-code sample; no automated test suite). |
 | `demos/` | Low-level Jupyter demos (some inherited from the original Enderscope project). They illustrate low-level functionality and remain useful for understanding the code. |
@@ -225,7 +227,7 @@ data-pipeline / UI briefs.
 
 ### Key `src/enderprocess/` modules
 
-- `exp_data_tools.py` — metadata handling: `fix_indexing` (swaps `row`/`col` — call
+- `utils_exp.py` — metadata handling: `fix_indexing` (swaps `row`/`col` — call
   first), `add_leaf_id`, `merge_data`, consistency checks, `ExperiemntData`/
   `ImageExpData`.
 - `exp_image_tools.py` — plate/exp image tooling, `draw_circles` (module scope),
@@ -248,9 +250,9 @@ data-pipeline / UI briefs.
   embeddings (weights in `checkpoints/`).
 - `segment_leaf_disc.py` — SAM (`sam_vit_h`) predictor + `filter_contours`
   (keep the largest disc contour closest to image centre).
-- `ml_utils.py` — `get_device` (`mps → cuda → cpu`), `get_augmentations`, `RMSE`,
+- `utils_ml.py` — `get_device` (`mps → cuda → cpu`), `get_augmentations`, `RMSE`,
   shared datasets.
-- `mlflow_utils.py` — `get_runs` / `get_experiment` / `get_dataset` / `get_model`
+- `utils_mlflow.py` — `get_runs` / `get_experiment` / `get_dataset` / `get_model`
   over the MLflow store (experiments named e.g. `LD_SEGMENT`, `OIV_REGRESSION`).
 - `crop_raw.py` — raw-image cropping into `datasets/images/cropped`.
 - `pos_embed.py` — positional-embedding helper for the ViT/MAE models.
@@ -258,7 +260,7 @@ data-pipeline / UI briefs.
 ### Key `src/common/` modules
 
 - `consts.py` — path constants (`PT_ROOT`, `PT_ADDONS`/`PT_CONF`/`PT_ADDRESSES`,
-  `PT_DATA`/`PT_NODE_OUTPUT`/`PT_NODE_RECEIVED`/`PT_NODE_VALIDATED`,
+  `PT_EXP_DATA`/`PT_NODE_OUTPUT`/`PT_NODE_RECEIVED`/`PT_NODE_VALIDATED`,
   `PT_DATASETS`/`PT_DS_*`/`PT_DS_CSVS`/`PT_DS_EXCELS`, `PT_CHECKPOINTS`,
   `PT_TMP`/`PT_TMP_CHK_IGNITE`), `IMAGENET_MEAN`/`IMAGENET_STD`, time formats
   (`TIME_FORMAT` = `%Y%m%d%H%M%S`, …), the focus-method constants, the **standard
@@ -274,10 +276,24 @@ data-pipeline / UI briefs.
   (OIV/SPORULATION/NECROSE/… with `possible_values`, scaling and
   `transform`/`_compress`/`_expand`), `VarMode`, `AugKind`, `TrainMode`,
   `ModelBackbone`, `ExpDataPath`, plus `get_dst_mode(...)`.
-- `image.py` — image IO/masks (`load_image`, `load_row`, `to_mask`, `draw_mask`,
-  `to_pil`/`to_cv`), Hough circle detection (`get_circles`/`find_circles`),
-  channel merging (`merge_images`/`merge_images_channels`), morphology
-  (`Morphologer`), acquisition crop helpers, and `embed_image_data`.
+- `image_proc.py` — the **core image-processing module** (was `image.py`), grouped
+  under `# MARK:` sections. IO/convert (`load_image`, `load_row`, `encode_image`,
+  `to_pil`/`to_cv`, `get_channels`/`get_channel`), color/merge
+  (`merge_images`/`merge_images_channels`, `get_masked_color_data`,
+  `get_masked_glcm_data`), edge/Hough (`canny`, `find_circles`, `filter_circles`,
+  `get_circles`, `crop_best_circle`), crop/rotate helpers, feature extraction
+  (`get_image_data`, `embed_image_data`), and the serializable `Morphologer` /
+  `Thresholder` classes (each with `to_json`/`from_json` and a `# MARK:` anchor)
+  plus `clean_mask`.
+- `draw_primitives.py` — **drawing** helpers (was part of `draw.py`): color mapping
+  (`scaled_rgb`, `build_color_steps`, `replace_color`), `to_mask`,
+  `draw_circles`/`draw_marker`/`draw_seeds`/`draw_mask`, and the resize/concat tile
+  helpers (`resize_with_padding`, `hconcat_resize_min`, `vconcat_resize_min`,
+  `concat_tile_resize`).
+- `plotting.py` — **matplotlib / plotly / seaborn figures** (was `draw.py`):
+  `plot_image_to_ax`, `image_grid`, `plot_focus_plotly`/`plot_focus_plt`,
+  `plot_images_with_histograms`, `show_torch_image`, `mae_demo_one_image`,
+  `plot_rejected_hist`, and `draw_plate`.
 - `utils_file.py` — `read_dataframe`/`write_dataframe` (CSV **separator is `;`**,
   not comma), `row_to_path`, `ensure_folder`, `get_available_hd`, SFTP/SFTP
   helpers.
@@ -303,7 +319,7 @@ data-pipeline / UI briefs.
   — do not assume `libcamera`/`picamera2` are importable on the dev host.
 - Stage (printer) talks over **serial** at **115200** baud; default port via
   `enderscope.serial.default_printer_port()`.
-- **ML target device is Apple Silicon (`mps`)**: `src/enderprocess/ml_utils.get_device()`
+- **ML target device is Apple Silicon (`mps`)**: `src/enderprocess/utils_ml.get_device()`
   falls back `mps → cuda → cpu`. Training code has explicit MPS memory fixes
   (`torch.mps.empty_cache()` / `torch.clear_autocast_cache()`, and DataLoaders use
   `pin_memory=(device != "mps")`); **preserve them** in new trainers.
@@ -395,7 +411,7 @@ uv run flet run src/enderprocess/data_handler_ui.py   # Flet GUI shell (stubbed 
   `Raises:`/`Attributes:`/`Yields:` sections (`name (type): description`, with
   optional params marked `optional`). Add an extended description paragraph only when
   the one-line summary is not enough to explain the behavior; otherwise omit it.
-  Model the basic shape on `find_circles` in `src/common/image.py` and the
+  Model the basic shape on `find_circles` in `src/common/image_proc.py` and the
   extended-description case on the `MemoryFilter` class in
   `apps/enderleaf_main.py`.
 - **Shared code lives in `src/common/`.** When a helper is needed by both the
@@ -417,7 +433,7 @@ uv run flet run src/enderprocess/data_handler_ui.py   # Flet GUI shell (stubbed 
   `notebooks/` is for prototyping new features.
 - **Config, don't hardcode**: node addresses belong in `addons/conf/addresses.json`
   (git-ignored, per-installation — start from `addresses.sample.json`); paths come
-  from `src/common/consts.py` (`PT_ADDONS`, `PT_CONF`, `PT_DATA`,
+  from `src/common/consts.py` (`PT_ADDONS`, `PT_CONF`, `PT_EXP_DATA`,
   `PT_NODE_OUTPUT`, `PT_NODE_RECEIVED`, `PT_NODE_VALIDATED`, `PT_DATASETS`,
   `PT_DS_*`, `PT_CHECKPOINTS`, …). All path constants are relative to `PT_ROOT`
   (`Path(__file__).parents[2]`, the repo root), so **updating `PT_ROOT` is
@@ -437,7 +453,7 @@ These came from the former `EnderLeafMl` `AGENTS.md`; read the
   data-handling prototype.
 - **`leaf_id`** is built as
   `exp + "I" + inoc + "P" + plate + "R" + row + "C" + col` (lower-cased). Reuse
-  the helper in `src/enderprocess/exp_data_tools.add_leaf_id`.
+  the helper in `src/enderprocess/utils_exp.add_leaf_id`.
 - **Segmentation first, then OIV.** OIV models read *segmented* images through a
   mask-augmented transform; do not feed raw/cropped images to them.
 - **Resilience of training runs:** trainers wrap the run in try/except, log
@@ -482,25 +498,36 @@ commits that moved `EnderLeafMl`'s `src/` → `src/enderprocess/`, `data_in/` �
 the tree is explicitly WIP and may not import/run cleanly** — treat these as
 known-broken until the environment/import work is finished:
 
-- **Broken const names:** `src/enderprocess/*` (e.g. `crop_raw.py`,
-  `exp_image_tools.py`, `oiv_models.py`) import `PT_DS_SEGMENTED`,
-  `PT_DS_CROPPED` from `src.common.consts`, but `consts.py` currently defines
-  `PT_DS_SEGMENTED`/`PT_DS_CROPPED` (and `PT_DS_CSVS`/`PT_DS_EXCELS` only). The
-  `PT_DS_*` image-folder names are **not yet defined** — add them (or rename the
-  imports) before the processing layer will import.
-- **`src/common/` has no `__init__.py`** (the other `src/*` packages do). Decide
-  whether `common` is an explicit package or an implicit one before relying on its
-  package semantics.
+- **The `image`/`draw` split is done (commit `9329d31`):** the old
+  `src/common/image.py` is now **`image_proc.py`** (core IO/merge/morphology/
+  Hough/crop/embed + the serializable `Morphologer`/`Thresholder` classes), the
+  old `src/common/draw.py` is split into **`draw_primitives.py`** (color helpers,
+  `draw_mask`, circle/seed drawing, tiling) and **`plotting.py`** (matplotlib/
+  plotly/seaborn figures). Every consumer's import was updated to the new
+  modules; the three modules import and parse cleanly and are organized with
+  `# MARK:` section anchors. All function/method docstrings now follow the
+  [Google-convention rule](#conventions-for-agents) (summary + extended description
+  + `Args:`/`Returns:`, with optional params marked `optional`).
 - **`scripts/` is empty.** The old `EnderLeafMl` reference entry points
   (`train_oiv_model.py`, …) were not carried over; notebooks are the current
   reference for training/processing runs.
-- **`notebooks/ep_data_handler.ipynb` still points at a sibling repo** — it derives
-  `PT_ENDERLEAF = PT_ROOT/../EnderLeaf` and `PT_EL_VAL` from that sibling. Now that
-  acquisition and processing coexist, re-point it at this repo's own
-  `data/validated/` (the notebook's `src.*` imports are otherwise already updated).
-- **`PT_EXP_DATA` / `exp_data/`** is referenced by the notebook but is **not** yet
-  defined in `consts.py` — in-progress pipeline state.
+- **`notebooks/ep_data_handler.ipynb` still points at a sibling repo** — it
+  references `PT_ENDERLEAF`, `PT_EL_IMAGES`, `PT_EL_VAL` (undefined; derived from a
+  `../EnderLeaf` sibling) rather than this repo's own `data/validated/`. Now that
+  acquisition and processing coexist, re-point them at `PT_NODE_VALIDATED` /
+  `data/validated/` (the notebook's `src.*` imports are otherwise already updated
+  to the split modules, e.g. `from src.common.image_proc import …`).
+- **`PT_EXP_DATA` / `exp_data/`** is referenced by the notebook
+  (`PT_EXP_DATA = PT_ROOT.joinpath("exp_data")`) but is **not** yet defined in
+  `consts.py` — in-progress pipeline state.
 - **The `.github/agents/` briefs still use pre-merge paths** (`src/*.py`,
   `data_in/`, `scripts/`, `src/data_handler_ui.py`) — map them to
   `src/enderprocess/*.py`, `datasets/`, `src/enderprocess/data_handler_ui.py`
   when acting on them.
+
+**Resolved since the merge** (previously listed as broken):
+- The `PT_DS_*` image-folder constants (`PT_DS_CROPPED`, `PT_DS_SAM_MASKS`,
+  `PT_DS_MASKS`, `PT_DS_SEGMENTED`, `PT_DS_NATURALIST`, `PT_DS_CSVS`,
+  `PT_DS_EXCELS`) are now defined in `src/common/consts.py`; the processing layer
+  imports them cleanly.
+- `src/common/` now has an `__init__.py`, matching the other `src/*` packages.

@@ -382,7 +382,7 @@ def merge_images(
     return result
 
 
-def merge_images_channels(image_list: list, color_space: list, merge_modes: list):
+def merge_images_channels(image_list: list, color_space: str, merge_modes: list):
     """Merges multiple images by applying specific merge modes to each channel of a chosen color space
 
     Args:
@@ -1149,7 +1149,6 @@ def get_image_data(
     distances: list = [["d1", 0, 1], ["d10", 1, 10]],
     angles: list = [["a0", 0, 0], ["api4", 1, np.pi / 4]],
     root_path: Path = PT_DS_SEGMENTED,
-    flat_tree: bool = False,
 ) -> dict:
     """Get morphological, color, and GLCM data for the image in the selected row
 
@@ -1165,15 +1164,7 @@ def get_image_data(
         dict: Image data
     """
     try:
-        image = (
-            load_image(root_path.joinpath(row.file_name).with_suffix(".png"))
-            if flat_tree
-            else load_image(
-                root_path.joinpath(row.exp, f"I{row.inoc}")
-                .joinpath(row.file_name)
-                .with_suffix(".png")
-            )
-        )
+        image = load_image(row_to_path(row, root_path=root_path))
         mask = get_mask(image)
         result = (
             {"file_name": row.file_name}
@@ -1197,7 +1188,6 @@ def embed_image_data(
     n_jobs: int = 10,
     parallelize: bool = True,
     root_path: Path = PT_DS_SEGMENTED,
-    flat_tree: bool = False,
     progress_func=None,
 ) -> pd.DataFrame:
     """Extract image data from masked images in dataframe
@@ -1214,7 +1204,7 @@ def embed_image_data(
     """
     if parallelize is True:
         data = Parallel(n_jobs=n_jobs)(
-            delayed(get_image_data)(row, distances, angles, root_path, flat_tree)
+            delayed(get_image_data)(row, distances, angles, root_path)
             for row in tqdm([r[1] for r in df.iterrows()], desc="Extracting image data")
         )
     else:
@@ -1224,11 +1214,7 @@ def embed_image_data(
                 progress_func(i, len(df))
             data.append(
                 get_image_data(
-                    row=row,
-                    distances=distances,
-                    angles=angles,
-                    root_path=root_path,
-                    flat_tree=flat_tree,
+                    row=row, distances=distances, angles=angles, root_path=root_path
                 )
             )
     image_data = defaultdict(list)

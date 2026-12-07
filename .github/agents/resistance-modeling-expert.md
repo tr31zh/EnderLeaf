@@ -85,7 +85,7 @@ dataset and expose a `target_exp` suffix (`OIV`, `OIV_N6`, `OIV_SMPL_GEN`,
   Preserve this when editing trainers.
 - **MPS memory cleanup** after each run — keep it.
 - **CSVs use `;`** via `read_dataframe`/`write_dataframe`.
-- Selecting the "best" run: `mlflow_utils.get_runs(experiment_names=[mode],
+- Selecting the "best" run: `utils_mlflow.get_runs(experiment_names=[mode],
   target_vars=[...], order_by="metrics.final_oiv_loss", ascending=False)`.
 
 ## When changing this area

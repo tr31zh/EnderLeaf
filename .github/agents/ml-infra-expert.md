@@ -24,7 +24,7 @@ entry points.
   accuracy for classification/ordinal; Segmentation: Dice/IoU. Final metrics are
   logged as `final_<var>_loss` / `final_mean_IoU` etc.
 
-## MLflow tracking — `src/mlflow_utils.py`
+## MLflow tracking — `src/utils_mlflow.py`
 
 - Store: `mlruns/` (+ `mlflow.db`), both git-ignored — **do not hand-edit**.
 - **Experiments are named by target + mode**, e.g. `LD_SEGMENT`
@@ -35,7 +35,7 @@ entry points.
   loads `runs:/{run_id}/model`.
 - `ExpStatus` (`FINISHED`/`RUNNING`) gates run selection.
 
-## Device & memory — `src/ml_utils.py`
+## Device & memory — `src/utils_ml.py`
 
 - `get_device()` → `mps` (preferred, Apple Silicon) → `cuda` → `cpu`.
 - **MPS quirks are pervasive:** after training/inference on `mps`, call

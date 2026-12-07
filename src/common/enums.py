@@ -973,6 +973,6 @@ class ExpDataPath(Enum):
             exp_name (str): Experiment name.
 
         Returns:
-            Path: root_path / <exp_name> / <kind>.
+            Path: root_path/ <kind> / <exp_name>.
         """
-        return root_path.joinpath(exp_name).joinpath(self.value)
+        return root_path.joinpath(self.value).joinpath(exp_name)

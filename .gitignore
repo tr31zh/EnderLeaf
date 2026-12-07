@@ -231,7 +231,7 @@ qr_images
 addons/conf/addresses.json
 **.flet
 **logs
-data/
+experiment_data/
 checkpoints/
 mlruns/
 mlflow.db
