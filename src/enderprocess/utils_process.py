@@ -32,10 +32,6 @@ from src.enderprocess.utils_ml import get_device
 def load_plate_df(csv_file, fix_inddexing: bool = False) -> pd.DataFrame:
     """Load and normalize a plate metadata dataframe
 
-    Strips the ``I``/``P`` prefixes from the ``inoc``/``plate`` columns and
-    builds a ``plate_id`` of the form ``exp#inoc#plate#job_ts`` so that every
-    image of the same plate can be grouped together.
-
     Args:
         csv_file (str | Path): Path to the plate metadata CSV.
         fix_inddexing (bool, optional): Whether to run ``fix_indexing`` to swap
@@ -47,19 +43,6 @@ def load_plate_df(csv_file, fix_inddexing: bool = False) -> pd.DataFrame:
     df = read_dataframe(csv_file)
     if fix_inddexing:
         df = fix_indexing(df)
-    df = (
-        df.assign(inoc=lambda x: x.inoc.str.replace("I", ""))
-        .assign(plate=lambda x: x.plate.str.replace("P", ""))
-        .assign(
-            plate_id=lambda x: x.exp
-            + "#"
-            + x.inoc
-            + "#"
-            + x.plate
-            + "#"
-            + x.job_ts.astype(str).str.replace("II", "I")
-        )
-    )
     return df
 
 

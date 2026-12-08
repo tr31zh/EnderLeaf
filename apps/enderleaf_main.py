@@ -96,9 +96,8 @@ COLOUR_ACCENT = ft.Colors.GREEN_100
 FULLSCREEN_COLOUR_ACCENT = ft.Colors.BLUE_100
 COLOUR_BACKGROUND = ft.Colors.SURFACE_CONTAINER_HIGH
 COLOUR_DETAIL = ft.Colors.GREY_600
-PT_DST_NODE_OUTPUT = Path("/").joinpath(
-    "home", "ender", "code", "EnderLeaf", "data", "node_output"
-)
+PT_NODE_ROOT = Path("/").joinpath("home", "ender", "code", "EnderLeaf")
+PT_NODE_OUTPUT = PT_NODE_ROOT.joinpath("experiment_data", "node_output")
 
 
 def node_to_local_data_path(node_path: Path, local_root: Path) -> Path:
@@ -111,7 +110,9 @@ def node_to_local_data_path(node_path: Path, local_root: Path) -> Path:
     Returns:
         Path: Transformed path
     """
-    return local_root.joinpath(*node_path.parts[node_path.parts.index("data") + 2 :])
+    return local_root.joinpath(
+        *node_path.parts[node_path.parts.index("experiment_data") + 2 :]
+    )
 
 
 # One completion event per node, used to synchronise task execution across the
@@ -758,7 +759,7 @@ class NodeUi:
         """
         # For each remote subfolder, create the matching received and validated
         # local folders.
-        for src_fld in list_remote_folders(sftp, str(PT_DST_NODE_OUTPUT)):
+        for src_fld in list_remote_folders(sftp, str(PT_NODE_OUTPUT)):
             ensure_folder(node_to_local_data_path(src_fld, PT_NODE_RECEIVED))
             ensure_folder(node_to_local_data_path(src_fld, PT_NODE_VALIDATED))
 
@@ -791,7 +792,7 @@ class NodeUi:
             )
             sftp = ssh.open_sftp()
             try:
-                sftp.stat(str(PT_DST_NODE_OUTPUT))
+                sftp.stat(str(PT_NODE_OUTPUT))
             except FileNotFoundError:
                 # No remote output folder yet; go idle and check again later.
                 log(
@@ -804,7 +805,7 @@ class NodeUi:
                 return True
             try:
                 self.create_local_folders(sftp=sftp)
-                src_files = list_remote_files(sftp, str(PT_DST_NODE_OUTPUT))
+                src_files = list_remote_files(sftp, str(PT_NODE_OUTPUT))
                 if len(src_files) > 0:
                     log(
                         level=LogLevel.INFO,
@@ -838,7 +839,7 @@ class NodeUi:
                 log(level=LogLevel.ERROR, message=f"SFTP exception: {str(e)}")
                 return False
             finally:
-                remaining_files = len(list_remote_files(sftp, str(PT_DST_NODE_OUTPUT)))
+                remaining_files = len(list_remote_files(sftp, str(PT_NODE_OUTPUT)))
                 sftp.close()
         except Exception as e:
             log(level=LogLevel.ERROR, message=f"SSH exception: {str(e)}")

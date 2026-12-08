@@ -1418,7 +1418,7 @@ class EnderLeafController(object):
         try:
             exp, inoc, plate = exp_name.split("#")
         except:
-            exp_name = "Exp00DM00#I0#P0"
+            exp_name = "Exp13DM13#I13#P13"
             exp, inoc, plate = exp_name.split("#")
             await self.socket_send_problem(
                 level=LogLevel.EXCEPTION,

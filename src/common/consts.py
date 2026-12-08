@@ -121,19 +121,19 @@ PT_NODE_OUTPUT = PT_EXP_DATA.joinpath("node_output")
 # Received
 PT_NODE_RECEIVED = PT_EXP_DATA.joinpath("received")
 PT_NR_IMAGES = PT_NODE_RECEIVED.joinpath("images")
-PT_NR_JDATA = PT_NODE_RECEIVED.joinpath("metadata")
+PT_NR_METADATA = PT_NODE_RECEIVED.joinpath("metadata")
 # Validated
 PT_NODE_VALIDATED = PT_EXP_DATA.joinpath("validated")
 PT_NV_IMAGES = PT_NODE_VALIDATED.joinpath("images")
-PT_NV_JDATA = PT_NODE_VALIDATED.joinpath("metadata")
+PT_NV_METADATA = PT_NODE_VALIDATED.joinpath("metadata")
 # Processed
 PT_NODE_PROCESSED = PT_EXP_DATA.joinpath("processed")
 PT_NP_IMAGES = PT_NODE_PROCESSED.joinpath("images")
-PT_NP_JDATA = PT_NODE_PROCESSED.joinpath("metadata")
+PT_NP_METADATA = PT_NODE_PROCESSED.joinpath("metadata")
 
 # EnderProcess
 PT_NO_IMAGES = PT_NODE_OUTPUT.joinpath("images")
-PT_NO_JDATA = PT_NODE_OUTPUT.joinpath("metadata")
+PT_NO_METADATA = PT_NODE_OUTPUT.joinpath("metadata")
 
 PT_DATASETS = PT_ROOT.joinpath("datasets")
 PT_TMP = PT_ROOT.joinpath("temp")
