@@ -1417,7 +1417,7 @@ class EnderLeafController(object):
         try:
             exp, inoc, plate = exp_name.split("#")
         except:
-            exp_name = "ExpXXDMXX#IX#PXX"
+            exp_name = "Exp00DM00#I0#P0"
             exp, inoc, plate = exp_name.split("#")
             await self.socket_send_problem(
                 level=LogLevel.EXCEPTION,
@@ -1427,7 +1427,7 @@ class EnderLeafController(object):
             await self.socketsend_message(
                 message=f"Detected plate {plate} in experiemnt {exp}, inoc {inoc}",
             )
-        return exp, inoc, plate, z
+        return exp, int(inoc.replace("I", "")), int(plate.replace("P", "")), z
 
     def parse_positions(self):
         """Maps the stored scan path to per-disc job entries
@@ -1621,8 +1621,8 @@ class EnderLeafController(object):
             return False
         df = pd.DataFrame()
 
-        fld_images = PT_NODE_OUTPUT.joinpath("images", exp, inoc)
-        fld_data = PT_NODE_OUTPUT.joinpath("job_data", exp, inoc)
+        fld_images = PT_NODE_OUTPUT.joinpath("images", exp)
+        fld_data = PT_NODE_OUTPUT.joinpath("job_data", exp)
         ensure_folder(fld_images)
         ensure_folder(fld_data)
         start_ts = format_datetime(dt.now())
@@ -1697,7 +1697,7 @@ class EnderLeafController(object):
                 message=f"User stopped process. {remaining_sapce:.2f}Gb remaining in drive",
             )
         else:
-            write_dataframe(df, data_file_name)
+            write_dataframe(df.assign(plate_id=data_file_name.stem), data_file_name)
             if self._errors == 0:
                 await self.socket_send_result(
                     level=LogLevel.INFO,
