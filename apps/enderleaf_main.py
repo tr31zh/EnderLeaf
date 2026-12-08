@@ -1,6 +1,7 @@
 import io
 from pathlib import Path
 import os
+import subprocess
 from datetime import datetime as dt
 import psutil
 import asyncio
@@ -540,6 +541,14 @@ class NodeUi:
 
         self.max_level = 0
 
+    def check_node(self) -> bool:
+        """Send ping to check if node can be reached
+
+        Returns:
+            bool: True when the node can be reached.
+        """
+        return subprocess.call("ping -c 3 " + self.ip, shell=True) == 0
+
     async def switch_main_view(self, new_view: NodeViewOption):
         """Switch the node's tabbed main view to the requested view.
 
@@ -571,19 +580,25 @@ class NodeUi:
             log_level=LogLevel.INFO, message="Ready" if message is None else message
         )
 
+    def set_enabled(self, new_state: bool):
+        """Show or hide the node's controls when its enable checkbox toggles.
+
+        Args:
+            new_state (bool): Target enable state.
+        """
+        for control in [self.main_view, self.progress, self.alert, self.expand_toggle]:
+            control.visible = new_state
+            control.update()
+        self.ui.bgcolor = COLOUR_BACKGROUND if new_state else ft.Colors.SURFACE_DIM
+        self.ui.update()
+
     def on_change_enabled(self, e: ft.Event[ft.Checkbox]):
         """Show or hide the node's controls when its enable checkbox toggles.
 
         Args:
             e (ft.Event[ft.Checkbox]): Event from the title/enable checkbox.
         """
-        for control in [self.main_view, self.progress, self.alert, self.expand_toggle]:
-            control.visible = e.control.value is True
-            control.update()
-        self.ui.bgcolor = (
-            COLOUR_BACKGROUND if e.control.value is True else ft.Colors.SURFACE_DIM
-        )
-        self.ui.update()
+        self.set_enabled(e.control.value)
 
     def update_alert(self, log_level: LogLevel, message: str):
         """Update the node's alert text and border color for a given log level.
@@ -1808,7 +1823,16 @@ async def main(page: ft.Page):
 
     page.update()
     for nu in node_uis.values():
-        nu.ft_status = FileTransferStatus.ACTIVE
+        if nu.check_node():
+            nu.ft_status = FileTransferStatus.ACTIVE
+        else:
+            nu.title.disabled = True
+            nu.title.label_style = ft.TextStyle(size=20, bgcolor=ft.Colors.ERROR)
+            nu.title.update()
+            nu.set_enabled(False)
+            log(
+                level=LogLevel.ERROR, message="Unable to reach node", node_address=nu.ip
+            )
     await asyncio.sleep(0.1)
 
     log(LogLevel.INFO, "Started")

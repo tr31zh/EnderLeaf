@@ -50,6 +50,7 @@ from src.common.enums import (
     MsgType,
     LogLevel,
     ELStatus,
+    ExpDataPath,
     LIGHTS_CONF,
     LEN_LIGHTS_CONF,
 )
@@ -1621,8 +1622,12 @@ class EnderLeafController(object):
             return False
         df = pd.DataFrame()
 
-        fld_images = PT_NODE_OUTPUT.joinpath("images", exp)
-        fld_data = PT_NODE_OUTPUT.joinpath("job_data", exp)
+        fld_images = ExpDataPath.IMAGES.folder_path(
+            root_path=PT_NODE_OUTPUT, exp_name=exp
+        )
+        fld_data = ExpDataPath.METADATA.folder_path(
+            root_path=PT_NODE_OUTPUT, exp_name=exp
+        )
         ensure_folder(fld_images)
         ensure_folder(fld_data)
         start_ts = format_datetime(dt.now())
