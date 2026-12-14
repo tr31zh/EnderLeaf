@@ -53,7 +53,14 @@ from src.common.utils_file import (
     atomic_move,
     validate_file_content,
 )
-from src.common.draw_primitives import build_color_steps
+from src.common.utils_log import (
+    level_to_color,
+    to_logging,
+    log_level_to_emoji,
+    get_log_component,
+    init_log,
+)
+from src.common.draw_primitives import build_color_steps, generate_frame
 
 # MARK: Node configuration
 # Load the node addresses from the shared configuration file. When the file is
@@ -121,49 +128,7 @@ completion_events = {uri: asyncio.Event() for uri in NODES}
 
 
 # MARK: Log
-class MemoryFilter(logging.Filter):
-    """Logging filter that annotates each record with the process memory usage.
-
-    A class-level attribute tracks the previous memory percentage so that each
-    record can carry a trend indicator relative to the last logged record.
-
-    Args:
-        last_process_mem (float): Memory percentage captured for the previous
-            record. Used to compute the up/down/flat trend arrow.
-    """
-
-    last_process_mem = 0
-
-    def filter(self, record):
-        """Annotate the log record with the process memory usage and its trend
-
-        Attfributes:
-            record (logging.LogRecord): The record to enrich with memory data.
-
-        Returns:
-            bool: Always True, keeping every record.
-        """
-        process: psutil.Process = psutil.Process(os.getpid())
-        pmp = process.memory_percent()
-        # Determine the memory trend relative to the previously recorded sample.
-        sign = (
-            "⬆"
-            if pmp > self.last_process_mem
-            else "⬇" if pmp < self.last_process_mem else "="
-        )
-        record.mem_data = f"µ{sign} {pmp:02.2f}%"
-        self.last_process_mem = pmp
-        return True
-
-
-log_view = ft.ListView(
-    spacing=10,
-    padding=20,
-    auto_scroll=True,
-    expand=1,
-    visible=False,
-    auto_scroll_animation=0,
-)
+log_view = get_log_component()
 
 
 def on_change_log_visibility(e: ft.Event[ft.Checkbox]):
@@ -178,34 +143,6 @@ def on_change_log_visibility(e: ft.Event[ft.Checkbox]):
 
 
 chk_show_log = ft.Checkbox(label="Show log", value=False, expand=True)
-
-
-def level_to_color(level: LogLevel | int):
-    """Map a log level to a Flet color used for alert emphasis.
-
-    Args:
-        level (LogLevel | int): The log level to map, either a LogLevel enum
-            member or a raw integer that is first converted to a LogLevel.
-
-    Returns:
-        ft.Color | None: A Flet color for warning-level-and-above entries, or
-        None when no emphasis color is required.
-    """
-    if isinstance(level, int):
-        level = LogLevel.int_to_log_level(level)
-    match level:
-        case LogLevel.INFO:
-            return None
-        case LogLevel.WARNING:
-            return ft.Colors.YELLOW
-        case LogLevel.EXCEPTION:
-            return ft.Colors.ORANGE_400
-        case LogLevel.ERROR:
-            return ft.Colors.ORANGE_800
-        case LogLevel.CRITICAL:
-            return ft.Colors.RED
-        case _:
-            return None
 
 
 def log(level, message: str, node_address: str | None = None):
@@ -228,41 +165,10 @@ def log(level, message: str, node_address: str | None = None):
         msg = f"{msg} [{node_address}] "
     show_log = False
     # First dispatch: emit through the Python logger at the matching level.
-    match level:
-        case LogLevel.DEBUG:
-            logger.debug(f"[{node_address}] {message}")
-        case LogLevel.INFO:
-            logger.info(f"[{node_address}] {message}")
-        case LogLevel.WARNING:
-            logger.warning(f"[{node_address}] {message}")
-        case LogLevel.EXCEPTION:
-            logger.exception(f"[{node_address}] {message}")
-            show_log = True
-        case LogLevel.ERROR:
-            logger.error(f"[{node_address}] {message}")
-            show_log = True
-        case LogLevel.CRITICAL:
-            logger.critical(f"[{node_address}] {message}")
-            show_log = True
-        case _:
-            logger.critical(f"[{node_address}] {message}")
-            show_log = True
+    to_logging(level=level, logger=logger, message=f"[{node_address}] {message}")
+    show_log = level in [LogLevel.EXCEPTION, LogLevel.ERROR, LogLevel.CRITICAL]
     # Second dispatch: pick the on-screen icon that mirrors the log level.
-    match level:
-        case LogLevel.DEBUG:
-            msg += "🐞 "
-        case LogLevel.INFO:
-            msg += "ℹ️ "
-        case LogLevel.WARNING:
-            msg += "⚠️ "
-        case LogLevel.EXCEPTION:
-            msg += "🤬 "
-        case LogLevel.ERROR:
-            msg += "⛔️ "
-        case LogLevel.CRITICAL:
-            msg += "☢️ "
-        case _:
-            msg += "⁉️ "
+    msg += log_level_to_emoji(level=level)
     log_view.controls.append(
         ft.Text(f"{msg}{message}", color=level_to_color(level=level), expand=True)
     )
@@ -273,52 +179,7 @@ def log(level, message: str, node_address: str | None = None):
     log_view.update()
 
 
-ensure_folder(APPS_FOLDER.joinpath("logs"))
-log_file_handler = logging.FileHandler(
-    APPS_FOLDER.joinpath(
-        "logs", f"enderleaf_{dt.now().strftime('%Y_%m_%d_%H%M%S')}.log"
-    ),
-    mode="a",
-    delay=True,
-)
-# Annotate every log line with the process memory trend.
-log_file_handler.addFilter(MemoryFilter())
-
-# Configure the root logger to write to the file handler with the memory-augmented
-# format string.
-logging.basicConfig(
-    level=logging.INFO,
-    format="[%(asctime)s | %(mem_data)s | %(name)s | %(levelname)s] - %(message)s",
-    handlers=[log_file_handler],
-)
-
-# Module-level logger used throughout this module.
-logger = logger = logging.getLogger(__name__)
-logger.info("")
-logger.info("==== Starting session ====")
-logger.info("")
-
-
-def generate_frame(width=1280, height=720, color: tuple | list | None = None) -> bytes:
-    """Generate a frame (image) with a solid color in byte format
-
-    Args:
-        width (int, optional): Frame width. Defaults to 1280.
-        height (int, optional): Frame height. Defaults to 720.
-        color (tuple | list | None, optional): Color in RGB format. Defaults to None.
-
-    Returns:
-        bytes: Image as bytes
-    """
-    color = (
-        color
-        if color is not None
-        else (random.randint(0, 255), random.randint(0, 255), random.randint(0, 255))
-    )
-    frame = np.full(shape=(height, width, 3), dtype=np.uint8, fill_value=color)
-    _, im_enc = cv2.imencode(".png", frame)
-    im_b64 = base64.b64encode(im_enc)
-    return im_b64.decode("utf-8")
+logger = init_log(app_name="enderleaf", log_dir=APPS_FOLDER.joinpath("log"))
 
 
 def get_hist_plot():
@@ -1828,7 +1689,10 @@ async def main(page: ft.Page):
             nu.ft_status = FileTransferStatus.ACTIVE
         else:
             nu.title.disabled = True
-            nu.title.label_style = ft.TextStyle(size=20, bgcolor=ft.Colors.ERROR)
+            nu.title.value = False
+            nu.title.label_style = ft.TextStyle(
+                size=20, color=ft.Colors.BLACK, bgcolor=ft.Colors.RED
+            )
             nu.title.update()
             nu.set_enabled(False)
             log(

@@ -962,8 +962,9 @@ class TrainMode(Enum):
 class ExpDataPath(Enum):
     IMAGES = "images"
     METADATA = "metadata"
-    IMAGE_DATA = "image_data"
+    IMAGE_EMBEDED_DATA = "image_data"
     PREDICTED_DATA = "predicted_data"
+    MODEL_EMBEDED_DATA = "model_embeded_data"
 
     def folder_path(self, root_path: Path, exp_name: str) -> Path:
         """Build the folder path for this data kind under an experiment.

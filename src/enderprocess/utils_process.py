@@ -15,7 +15,7 @@ from src.common.image_proc import (
     get_circles,
     crop_image,
     filter_contours,
-    embed_image_data,
+    async_embed_image_data,
     Morphologer,
 )
 from src.common.draw_primitives import draw_mask, draw_circles
@@ -27,9 +27,10 @@ from src.common.utils_file import (
 )
 from src.enderprocess.utils_exp import fix_indexing
 from src.enderprocess.utils_ml import get_device
+from src.enderprocess.oiv_models import OivModel
 
 
-def load_plate_df(csv_file, fix_inddexing: bool = False) -> pd.DataFrame:
+def load_plate_df(csv_file: str | Path, fix_inddex: bool = False) -> pd.DataFrame:
     """Load and normalize a plate metadata dataframe
 
     Args:
@@ -41,8 +42,19 @@ def load_plate_df(csv_file, fix_inddexing: bool = False) -> pd.DataFrame:
         pd.DataFrame: The normalized metadata dataframe.
     """
     df = read_dataframe(csv_file)
-    if fix_inddexing:
+    if fix_inddex:
         df = fix_indexing(df)
+    if "plate_id" not in df:
+        row = df.iloc[0]
+        df["plate_id"] = (
+            row.exp
+            + "#I"
+            + str(row.inoc)
+            + "#P"
+            + str(row.plate)
+            + "#"
+            + str(row.job_ts)
+        )
     return df
 
 
@@ -131,6 +143,10 @@ def process_leaf_disc(
         cropped_image = merged_image
         mask = np.full_like(cropped_image[:, :, 0], fill_value=255, dtype=np.uint8)
         segmented_image = merged_image
+        for k, v in circles.items():
+            if k == "edges":
+                continue
+            print(k, v)
     else:
         _, cx, cy, r = circles["accepted"][0]
         cropped_image = crop_image(
@@ -221,109 +237,49 @@ def process_leaf_disc(
         return {"segmented_image": segmented_image, "metadata": df_metadata}
 
 
-def review_leaf_disc(df, cycle_id):
-    """Render a debug review tile for a single leaf disc.
-
-    Runs ``process_leaf_disc`` in debug mode for the given cycle and lays out
-    the source images, merged image, cropped image, mask, and segmented result
-    in a single tiled image for visual inspection.
-
-    Args:
-        df (pd.DataFrame): Full plate metadata dataframe.
-        cycle_id (int): The cycle id of the disc to review.
-
-    Returns:
-        PIL.Image: A Pillow image tiling the intermediate processing stages.
-    """
-    df_leaf_disc = fix_indexing(df[df.cycle_id == cycle_id])
-    result = process_leaf_disc(df_leaf_disc=df_leaf_disc, debug=True)
-
-    return (
-        to_pil(
-            concat_tile_resize(
-                [
-                    result["src_images"],
-                    [
-                        result["merged_image"],
-                        draw_circles(result["merged_image"], result["circles"]),
-                        result["cropped_image"],
-                    ],
-                    [
-                        result["mask"],
-                        draw_mask(image=result["cropped_image"], mask=result["mask"]),
-                        result["segmented_image"],
-                    ],
-                ]
-            )
+def review_leaf_disc(
+    experiment: str,
+    plate_id: str,
+    row: str,
+    col: int,
+    segmentation_model,
+    fix_inddex: bool = False,
+):
+    src_data = load_plate_df(
+        ExpDataPath.METADATA.folder_path(
+            root_path=PT_NODE_VALIDATED, exp_name=experiment
         )
-        if "cropped_image" in result
-        else to_pil(
-            concat_tile_resize(
-                [
-                    result["src_images"],
-                    [
-                        result["merged_image"],
-                        draw_circles(result["merged_image"], result["circles"]),
-                    ],
-                ]
-            )
-        )
+        .joinpath(plate_id)
+        .with_suffix(".csv"),
+        fix_inddex=fix_inddex,
     )
 
+    df_leaf_disc = src_data[(src_data.row == row) & (src_data.col == col)]
+    df_leaf_disc
 
-def extract_plate_leaf_discs(
-    df: pd.DataFrame, segmentation_model, overwrite: bool = False
-) -> dict:
-    """Process every leaf disc of a plate and persist the results.
-
-    Loops over each cycle of the plate, runs ``process_leaf_disc`` on it, writes
-    the segmented image to the processed-data image folder, and accumulates the
-    per-disc metadata. Existing outputs are reused unless ``overwrite`` is set.
-    Per-cycle exceptions are collected rather than raised.
-
-    Args:
-        df (pd.DataFrame): Plate metadata dataframe.
-        segmentation_model (DiscSegmenterNet): Segmentation model.
-        overwrite (bool, optional): Whether to recompute and overwrite existing
-            outputs. Defaults to False.
-
-    Returns:
-        dict: ``{"metadata": pd.DataFrame, "errors": list}`` with the
-            accumulated metadata and a list of ``(cycle_id, message)`` errors.
-    """
-    first_row = df.iloc[0]
-    dst = get_data_path(
-        data_type=ExpDataPath.METADATA, exp=first_row.exp, plate_id=first_row.plate_id
+    result = process_leaf_disc(
+        df_leaf_disc=df_leaf_disc,
+        segmentation_model=segmentation_model,
+        debug=True,
+        morph_op=MorphOp.NONE,
+        morph_kernel_size=11,
     )
-    if dst.is_file() and not overwrite:
-        return {"metadata": read_dataframe(dst), "errors": []}
 
-    metadata = pd.DataFrame()
-    errors = []
-    for cycle_id in df.cycle_id.unique():
-        try:
-            result = process_leaf_disc(
-                df[df.cycle_id == cycle_id], segmentation_model=segmentation_model
-            )
-            dst_file = (
-                ExpDataPath.IMAGES.folder_path(
-                    root_path=PT_NODE_PROCESSED, exp_name=result["metadata"].iloc[0].exp
-                )
-                .joinpath(result["metadata"].iloc[0].file_name)
-                .with_suffix(".png")
-            )
-            ensure_folder(dst_file.parent)
-            cv2.imwrite(
-                filename=str(dst_file),
-                img=cv2.cvtColor(result["segmented_image"], cv2.COLOR_RGB2BGR),
-            )
-        except Exception as e:
-            errors.append((cycle_id, str(e)))
-        else:
-            metadata = pd.concat([metadata, result["metadata"]])
-    ensure_folder(dst.parent)
-    write_dataframe(metadata, path=dst)
-    return {"metadata": metadata, "errors": errors}
+    return concat_tile_resize(
+        [
+            result["src_images"],
+            [
+                result["merged_image"],
+                draw_circles(result["merged_image"], result["circles"]),
+                result["cropped_image"],
+                result["mask"],
+            ],
+            [
+                draw_mask(image=result["cropped_image"], mask=result["mask"]),
+                result["segmented_image"],
+            ],
+        ]
+    )
 
 
 def check_src_metadata(df: pd.DataFrame) -> Path:
@@ -370,7 +326,71 @@ def check_dst_needed(
     return read_dataframe(dst) if dst.is_file() and not overwrite else dst
 
 
-def embed_plate_image_data(df: pd.DataFrame, overwrite: bool = False) -> pd.DataFrame:
+async def extract_plate_leaf_discs(
+    df: pd.DataFrame, segmentation_model, overwrite: bool = False, progress_func=None
+) -> dict:
+    """Process every leaf disc of a plate and persist the results.
+
+    Loops over each cycle of the plate, runs ``process_leaf_disc`` on it, writes
+    the segmented image to the processed-data image folder, and accumulates the
+    per-disc metadata. Existing outputs are reused unless ``overwrite`` is set.
+    Per-cycle exceptions are collected rather than raised.
+
+    Args:
+        df (pd.DataFrame): Plate metadata dataframe.
+        segmentation_model (DiscSegmenterNet): Segmentation model.
+        overwrite (bool, optional): Whether to recompute and overwrite existing
+            outputs. Defaults to False.
+        progress_func (Callable[[int, int], Awaitable[bool]], optional): Called
+            before each cycle with the 1-based step and total; a truthy return
+            aborts processing without writing. Defaults to None.
+
+    Returns:
+        dict: ``{"metadata": pd.DataFrame, "errors": list}`` with the
+            accumulated metadata and a list of ``(cycle_id, message)`` errors.
+    """
+    dst = check_dst_needed(df=df, edp=ExpDataPath.METADATA, overwrite=overwrite)
+    if isinstance(dst, pd.DataFrame):
+        return {"metadata": dst, "errors": []}
+
+    metadata = pd.DataFrame()
+    errors = []
+    cycles = df.cycle_id.unique()
+    stop_requested = False
+    for i, cycle_id in enumerate(cycles):
+        if progress_func is not None:
+            stop_requested = await progress_func(step=i + 1, total=len(cycles))
+            if stop_requested:
+                break
+        try:
+            result = process_leaf_disc(
+                df[df.cycle_id == cycle_id], segmentation_model=segmentation_model
+            )
+            dst_file = (
+                ExpDataPath.IMAGES.folder_path(
+                    root_path=PT_NODE_PROCESSED, exp_name=result["metadata"].iloc[0].exp
+                )
+                .joinpath(result["metadata"].iloc[0].file_name)
+                .with_suffix(".png")
+            )
+            ensure_folder(dst_file.parent)
+            cv2.imwrite(
+                filename=str(dst_file),
+                img=cv2.cvtColor(result["segmented_image"], cv2.COLOR_RGB2BGR),
+            )
+        except Exception as e:
+            errors.append((cycle_id, str(e)))
+        else:
+            metadata = pd.concat([metadata, result["metadata"]])
+    if not stop_requested:
+        ensure_folder(dst.parent)
+        write_dataframe(metadata, path=dst)
+    return {"metadata": metadata, "errors": errors}
+
+
+async def embed_plate_image_data(
+    df: pd.DataFrame, overwrite: bool = False, progress_func=None
+) -> pd.DataFrame:
     """Compute and persist image-embedding features for a plate's discs.
 
     Extracts latent image features for each processed disc image and writes them
@@ -381,62 +401,106 @@ def embed_plate_image_data(df: pd.DataFrame, overwrite: bool = False) -> pd.Data
         df (pd.DataFrame): Plate metadata dataframe.
         overwrite (bool, optional): Whether to recompute existing outputs.
             Defaults to False.
+        progress_func (Callable[[int, int], Awaitable[bool]], optional): Called
+            with progress info during embedding; a truthy return aborts the
+            operation. Defaults to None.
 
     Returns:
         pd.DataFrame: The image-embedding dataframe (existing when present,
-            otherwise the freshly written one).
+            otherwise the freshly written one), or None if aborted.
     """
     check_src_metadata(df=df)
-    if isinstance(
-        dst := check_dst_needed(df, ExpDataPath.IMAGE_DATA, overwrite), pd.DataFrame
-    ):
-        return dst
-    ensure_folder(dst.parent)
-    return write_dataframe(
-        df=embed_image_data(
-            df[["exp", "file_name"]],
-            n_jobs=10,
-            root_path=PT_NODE_PROCESSED,
-            parallelize=False,
-        ),
-        path=dst,
+    dst = check_dst_needed(
+        df=df, edp=ExpDataPath.IMAGE_EMBEDED_DATA, overwrite=overwrite
     )
+    if isinstance(dst, pd.DataFrame):
+        return dst
+    data = await async_embed_image_data(
+        df[["exp", "file_name"]],
+        root_path=PT_NODE_PROCESSED,
+        progress_func=progress_func,
+    )
+    if data is not None:
+        ensure_folder(dst.parent)
+        return write_dataframe(df=data, path=dst)
+    else:
+        return None
 
 
-def embed_plate_model_data(
-    df: pd.DataFrame, oiv_model, add_latent_space: bool = True, overwrite: bool = False
+async def predict_scores(
+    df: pd.DataFrame, oiv_model: OivModel, overwrite: bool = False, progress_func=None
 ) -> pd.DataFrame:
-    """Compute and persist model predictions for a plate's discs.
+    """Compute and persist OIV resistance scores for a plate's discs.
 
-    Runs ``oiv_model`` over each processed disc image (optionally including the
-    latent-space embedding) and writes the result to the processed-data
-    predicted-data path, reusing existing output unless ``overwrite`` is set.
+    Runs ``oiv_model.predict_data`` over each processed disc image and writes the
+    predicted scores to the processed-data predicted-data path, reusing existing
+    output unless ``overwrite`` is set.
 
     Args:
         df (pd.DataFrame): Plate metadata dataframe.
-        oiv_model (OivModel): Resistance model producing the predictions.
-        add_latent_space (bool, optional): Whether to also embed the latent
-            space via ``oiv_model.embed_data``. Defaults to True.
+        oiv_model (OivModel): Resistance model producing the scores.
         overwrite (bool, optional): Whether to recompute existing outputs.
             Defaults to False.
+        progress_func (Callable[[int, int], Awaitable[bool]], optional): Called
+            with progress info during prediction; a truthy return aborts the
+            operation. Defaults to None.
 
     Returns:
-        pd.DataFrame: The predicted-data dataframe (existing when present,
-            otherwise the freshly written one).
+        pd.DataFrame: The predicted-scores dataframe (existing when present,
+            otherwise the freshly written one), or None if aborted.
     """
     check_src_metadata(df=df)
-    if isinstance(
-        dst := check_dst_needed(df, ExpDataPath.PREDICTED_DATA, overwrite), pd.DataFrame
-    ):
+    dst = check_dst_needed(df=df, edp=ExpDataPath.PREDICTED_DATA, overwrite=overwrite)
+    if isinstance(dst, pd.DataFrame):
         return dst
     df = df[["exp", "file_name"]].copy()
     df["image_path"] = df.apply(
         lambda x: row_to_path(x, root_path=PT_NODE_PROCESSED), axis=1
     )
-    result = oiv_model.predict_data(data=df, device=get_device(), predicted_vars=[])
-    if add_latent_space:
-        result = oiv_model.embed_data(
-            data=result, device=get_device(), predicted_vars=[]
-        )
+    result = await oiv_model.predict_data(
+        data=df, device=get_device(), predicted_vars=[], progress_func=progress_func
+    )
+    if result is None:
+        return None
+    else:
+        ensure_folder(dst.parent)
+        return write_dataframe(df=result.drop("image_path", axis=1), path=dst)
+
+
+async def embed_plate_model_data(
+    df: pd.DataFrame, oiv_model: OivModel, overwrite: bool = False, progress_func=None
+) -> pd.DataFrame:
+    """Compute and persist latent-space embeddings for a plate's discs.
+
+    Runs ``oiv_model.embed_data`` over each processed disc image and writes the
+    latent-space embeddings to the processed-data model-embedded-data path,
+    reusing existing output unless ``overwrite`` is set.
+
+    Args:
+        df (pd.DataFrame): Plate metadata dataframe.
+        oiv_model (OivModel): Resistance model producing the embeddings.
+        overwrite (bool, optional): Whether to recompute existing outputs.
+            Defaults to False.
+        progress_func (Callable[[int, int], Awaitable[bool]], optional): Called
+            with progress info during embedding; a truthy return aborts the
+            operation. Defaults to None.
+
+    Returns:
+        pd.DataFrame: The model-embedding dataframe (existing when present,
+            otherwise the freshly written one).
+    """
+    check_src_metadata(df=df)
+    dst = check_dst_needed(
+        df=df, edp=ExpDataPath.MODEL_EMBEDED_DATA, overwrite=overwrite
+    )
+    if isinstance(dst, pd.DataFrame):
+        return dst
+    df = df[["exp", "file_name"]].copy()
+    df["image_path"] = df.apply(
+        lambda x: row_to_path(x, root_path=PT_NODE_PROCESSED), axis=1
+    )
+    result = await oiv_model.embed_data(
+        data=df, device=get_device(), predicted_vars=[], progress_func=progress_func
+    )
     ensure_folder(dst.parent)
     return write_dataframe(df=result.drop("image_path", axis=1), path=dst)

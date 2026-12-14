@@ -70,6 +70,7 @@ def load_row(
     root: Path = PT_DS_SEGMENTED,
     annotation: list | None = None,
     font_scale: float = 1,
+    rgb:bool=True,
     colour: tuple = (255, 255, 255),
 ):
     """Load the image for a metadata row, optionally overlaying an annotation.
@@ -81,13 +82,14 @@ def load_row(
         annotation (list, optional): Column keys whose values are drawn on the
             image as "key:value" text. Defaults to None.
         font_scale (float, optional): Font scale of the annotation text. Defaults to 1.
+        rgb (bool, optional): If True, converts BGR to RGB. Defaults to True.
         colour (tuple, optional): Colour of the annotation text. Defaults to
             (255, 255, 255).
 
     Returns:
         np.ndarray: The loaded (and optionally annotated) image.
     """
-    image = load_image(row_to_path(row, root_path=root))
+    image = load_image(row_to_path(row, root_path=root), rgb=rgb)
     if annotation is not None:
         cv2.putText(
             image,
@@ -1217,6 +1219,54 @@ def embed_image_data(
                     row=row, distances=distances, angles=angles, root_path=root_path
                 )
             )
+    image_data = defaultdict(list)
+    for item in data:
+        if not item:
+            continue
+        for key, value in item.items():
+            image_data[key].append(value)
+
+    return (
+        pd.merge(
+            left=df, right=pd.DataFrame(data=image_data), on="file_name", how="left"
+        )
+        .dropna(subset=["morph_area"])
+        .reset_index(drop=True)
+    )
+
+
+async def async_embed_image_data(
+    df: pd.DataFrame,
+    distances: list = [["d1", 0, 1], ["d10", 1, 10]],
+    angles: list = [["a0", 0, 0], ["api4", 1, np.pi / 4]],
+    root_path: Path = PT_DS_SEGMENTED,
+    progress_func=None,
+) -> pd.DataFrame:
+    """Extract image data from masked images in dataframe.
+
+    This is the async version of embed_image_data
+
+    Args:
+        df (pd.DataFrame): Source dataframe
+        distances (list, optional): List of distances for the GLCM. Defaults to [["d1", 0, 1], ["d10", 1, 10]].
+        angles (list, optional): List of angles for the GLCM. Defaults to [["a0", 0, 0], ["api4", 1, np.pi / 4]].
+        progress_func (function): Progress call back function. Defaults to None.
+
+    Returns:
+        pd.DataFrame: Dataframe with embedded data
+    """
+    data = []
+    stop_requested = False
+    for i, row in df.reset_index(drop=True).iterrows():
+        if progress_func is not None:
+            stop_requested = await progress_func(step=i + 1, total=len(df))
+            if stop_requested:
+                return None
+        data.append(
+            get_image_data(
+                row=row, distances=distances, angles=angles, root_path=root_path
+            )
+        )
     image_data = defaultdict(list)
     for item in data:
         if not item:

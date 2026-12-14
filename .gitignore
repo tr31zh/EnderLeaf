@@ -235,3 +235,4 @@ experiment_data/
 checkpoints/
 mlruns/
 mlflow.db
+apps/flet_demo.py

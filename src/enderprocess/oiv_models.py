@@ -271,7 +271,7 @@ class OivModel(nn.Module):
         x = self.mlp(x)
         return x
 
-    def embed_data(
+    async def embed_data(
         self,
         data: pd.DataFrame,
         device: str,
@@ -307,8 +307,8 @@ class OivModel(nn.Module):
         ret = pd.DataFrame()
 
         for i in range(len(dataset)):
-            if progress_func is not None:
-                progress_func(i, len(dataset))
+            if progress_func is not None and await progress_func(i + 1, len(dataset)):
+                return None
             emmbedding = (
                 self.embed(dataset[i]["image"].unsqueeze(0).to(device))
                 .squeeze(0)
@@ -328,7 +328,7 @@ class OivModel(nn.Module):
 
         return ret
 
-    def predict_data(
+    async def predict_data(
         self,
         data: pd.DataFrame,
         device: str,
@@ -367,8 +367,10 @@ class OivModel(nn.Module):
             batch_size=batch_size,
         )
         for i, batch in enumerate(data_loader):
-            if progress_func is not None:
-                progress_func(i, len(data_loader))
+            if progress_func is not None and await progress_func(
+                i + 1, len(data_loader)
+            ):
+                return None
             predictions.append(self.predict(batch["image"].to(device)))
         predictions = np.concat(predictions, axis=1)
         return data.assign(

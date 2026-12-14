@@ -489,6 +489,11 @@ Read the relevant one before working in that area:
 - [ui-domain-expert.md](.github/agents/ui-domain-expert.md) — the domain UI/UX
   screens (disc/plate review, pipeline, model picker, results) wrapping the
   pipeline.
+- [network-expert.md](.github/agents/network-expert.md) — the distributed
+  control network: the `websockets.py` client/server between the main node
+  (Flet UI) and the Raspberry-Pi nodes, the JSON `SocketMessage`/
+  `SocketData` command/result protocol, node addressing/discovery, and the
+  SSH/SFTP file transfer.
 
 ## Recent changes & WIP state
 

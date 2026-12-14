@@ -1,3 +1,6 @@
+import random
+import base64
+
 import numpy as np
 import cv2
 
@@ -380,3 +383,26 @@ def draw_mask(
                 cur_color = 0
 
     return out
+
+
+# MARK: Base 64
+def generate_frame(width=1280, height=720, color: tuple | list | None = None) -> bytes:
+    """Generate a frame (image) with a solid color in byte format
+
+    Args:
+        width (int, optional): Frame width. Defaults to 1280.
+        height (int, optional): Frame height. Defaults to 720.
+        color (tuple | list | None, optional): Color in RGB format. Defaults to None.
+
+    Returns:
+        bytes: Image as bytes
+    """
+    color = (
+        color
+        if color is not None
+        else (random.randint(0, 255), random.randint(0, 255), random.randint(0, 255))
+    )
+    frame = np.full(shape=(height, width, 3), dtype=np.uint8, fill_value=color)
+    _, im_enc = cv2.imencode(".png", frame)
+    im_b64 = base64.b64encode(im_enc)
+    return im_b64.decode("utf-8")

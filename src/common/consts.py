@@ -110,6 +110,7 @@ METABOLITES_SHORT = ["CER_2", "CER_3", "CER_4", "GL_1"]
 
 # EnderLeaf
 PT_ROOT = Path(__file__).parent.parent.parent.resolve()
+PT_APPS = PT_ROOT.joinpath("apps")
 PT_ADDONS = PT_ROOT.joinpath("addons")
 PT_CONF = PT_ADDONS.joinpath("conf")
 PT_ADDRESSES = PT_CONF.joinpath("addresses.json")

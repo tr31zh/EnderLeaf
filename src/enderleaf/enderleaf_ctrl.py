@@ -1418,11 +1418,10 @@ class EnderLeafController(object):
         try:
             exp, inoc, plate = exp_name.split("#")
         except:
-            exp_name = "Exp13DM13#I13#P13"
-            exp, inoc, plate = exp_name.split("#")
+            exp, inoc, plate = "Exp13DM13#I13#P13".split("#")
             await self.socket_send_problem(
                 level=LogLevel.EXCEPTION,
-                message=f"Failed to detect QR code switching to default plate {plate} in experiemnt {exp}, inoc {inoc}",
+                message=f"Unable to parse '{exp_name}' switching to default plate {plate}, experiemnt {exp}, and inoc {inoc}",
             )
         else:
             await self.socketsend_message(
