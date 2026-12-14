@@ -6,8 +6,8 @@ import cv2
 
 from src.common.consts import C_CBF_RED, C_CBF_GREEN, C_CBF_BLUE
 
-
 # MARK: Color helpers
+
 
 def scaled_rgb(mag, color_min, color_max) -> tuple:
     """Return a tuple of integers, as used in AWT/Java plots
@@ -90,6 +90,7 @@ def to_mask(image: np.ndarray, mask_type: str | bool) -> np.ndarray:
 
 
 # MARK: Drawing primitives
+
 
 def draw_circles(image, circles, thickness=12):
     """Draws detected circles on the image with different colors based on their status
@@ -386,23 +387,37 @@ def draw_mask(
 
 
 # MARK: Base 64
-def generate_frame(width=1280, height=720, color: tuple | list | None = None) -> bytes:
-    """Generate a frame (image) with a solid color in byte format
-
-    Args:
-        width (int, optional): Frame width. Defaults to 1280.
-        height (int, optional): Frame height. Defaults to 720.
-        color (tuple | list | None, optional): Color in RGB format. Defaults to None.
-
-    Returns:
-        bytes: Image as bytes
-    """
+def generate_frame(
+    width=1280,
+    height=720,
+    color: tuple | list | None = None,
+    text: str | None = None,
+    font_scale: float = 1,
+    font_color: tuple | str = (255, 255, 255),
+    font_thickness: int = 1,
+) -> bytes:
     color = (
         color
         if color is not None
         else (random.randint(0, 255), random.randint(0, 255), random.randint(0, 255))
     )
     frame = np.full(shape=(height, width, 3), dtype=np.uint8, fill_value=color)
+    if text:
+        if font_color == "auto":
+            font_color = [255 - c for c in color]
+        font_name = cv2.FONT_HERSHEY_SIMPLEX
+        textsize = cv2.getTextSize(text, font_name, font_scale, font_thickness)[0]
+        cv2.putText(
+            frame,
+            text,
+            ((frame.shape[1] - textsize[0]) // 2, (frame.shape[0] + textsize[1]) // 2),
+            font_name,
+            font_scale,
+            font_color,
+            font_thickness,
+            cv2.LINE_AA,
+        )
+
     _, im_enc = cv2.imencode(".png", frame)
     im_b64 = base64.b64encode(im_enc)
     return im_b64.decode("utf-8")
