@@ -494,6 +494,11 @@ Read the relevant one before working in that area:
   (Flet UI) and the Raspberry-Pi nodes, the JSON `SocketMessage`/
   `SocketData` command/result protocol, node addressing/discovery, and the
   SSH/SFTP file transfer.
+- [mdns-zeroconf-expert.md](.github/agents/mdns-zeroconf-expert.md) — design
+  reference for the **future** automatic node discovery via mDNS/zeroconf:
+  service/TXT record design, node-side advertising, main-node browsing,
+  main-node selection, and how the discovered records feed the existing
+  `ws://<ip>:8765` pipeline (supersedes the static `addresses.json`).
 
 ## Recent changes & WIP state
 

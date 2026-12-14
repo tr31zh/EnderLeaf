@@ -960,6 +960,9 @@ class TrainMode(Enum):
 
 
 class ExpDataPath(Enum):
+    """Contains the available folders for experiment data.
+    Is the sole responsable for data hierarchy."""
+
     IMAGES = "images"
     METADATA = "metadata"
     IMAGE_EMBEDED_DATA = "image_data"
