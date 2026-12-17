@@ -21,12 +21,13 @@ from torchmetrics.segmentation import MeanIoU, DiceScore
 
 import segmentation_models_pytorch as smp
 
-from src.common.enums import AugKind
+from src.common.enums import AugKind, MorphOp
 from src.enderprocess.utils_ml import get_augmentations, get_device
 from src.common.image_proc import (
     load_image as base_load_image,
     to_uint8,
     match_size,
+    Morphologer,
 )
 from src.common.draw_primitives import draw_mask, to_mask, concat_tile_resize
 
@@ -477,4 +478,27 @@ class DiscSegmenterNet(nn.Module):
                 ]
                 for image in images
             ]
+        )
+
+    def demo_masks(
+        self,
+        images: list[Path],
+        foreground_type: str | tuple = "source",
+        background_type: str | tuple = "bw",
+        contours_thickness=10,
+        row_count: int = 4,
+        morph_op=Morphologer(op=MorphOp.NONE),
+    ) -> np.ndarray:
+        return concat_tile_resize(
+            im_list_2d=[
+                draw_mask(
+                    image=load_image(image),
+                    mask=morph_op(to_uint8(self.predict(load_image(image)))),
+                    foreground_type=foreground_type,
+                    background_type=background_type,
+                    contours_thickness=contours_thickness,
+                )
+                for image in images
+            ],
+            row_count=row_count,
         )

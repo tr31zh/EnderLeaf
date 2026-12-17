@@ -377,6 +377,105 @@ class OivModel(nn.Module):
             **{var.pred: predictions[i, :] for i, var in enumerate(self.predicted_vars)}
         )
 
+    def sync_embed_data(
+        self,
+        data: pd.DataFrame,
+        device: str,
+        root_path=PT_DS_SEGMENTED,
+        predicted_vars: list = [PredictedVariable.OIV],
+    ):
+        """Compute embeddings for every image in a dataframe.
+
+        Args:
+            data (pd.DataFrame): Row metadata, one image per row.
+            device (str): Device to run inference on.
+            root_path (str, optional): Image root. Defaults to
+                PT_DS_SEGMENTED.
+            predicted_vars (list, optional): Target variables. Defaults to
+                ``[PredictedVariable.OIV]``.
+            progress_func (Callable | None, optional): Called as
+                ``func(i, n)`` per sample. Defaults to None.
+
+        Returns:
+            pd.DataFrame: The metadata with one embedding column per feature.
+        """
+        self.eval()
+        self.to(device)
+
+        dataset = OivDataset(
+            data=data,
+            aug_kinds=[AugKind.RESIZE, AugKind.NORMALIZE, AugKind.TO_TENSOR],
+            image_size=self.image_size,
+            root_path=root_path,
+            predicted_vars=predicted_vars,
+        )
+        ret = pd.DataFrame()
+
+        for i in tqdm(range(len(dataset))):
+            emmbedding = (
+                self.embed(dataset[i]["image"].unsqueeze(0).to(device))
+                .squeeze(0)
+                .to("cpu")
+                .detach()
+                .numpy()
+            )
+            ret = pd.concat(
+                [
+                    ret,
+                    pd.DataFrame(
+                        data=dataset.get_data(idx=i, as_dict=True)
+                        | {f"ESD{i+1}": [enc] for i, enc in enumerate(emmbedding)}
+                    ),
+                ]
+            )
+
+        return ret
+
+    def sync_predict_data(
+        self,
+        data: pd.DataFrame,
+        device: str,
+        batch_size: int = 32,
+        predicted_vars: list = [PredictedVariable.OIV],
+        root_path=PT_DS_SEGMENTED,
+    ):
+        """Predict target variables for every image in a dataframe.
+
+        Args:
+            data (pd.DataFrame): Row metadata, one image per row.
+            device (str): Device to run inference on.
+            batch_size (int, optional): Batch size. Defaults to 32.
+            predicted_vars (list, optional): Target variables. Defaults to
+                ``[PredictedVariable.OIV]``.
+            root_path (str, optional): Image root. Defaults to
+                PT_DS_SEGMENTED.
+            progress_func (Callable | None, optional): Called as
+                ``func(i, n)`` per batch. Defaults to None.
+
+        Returns:
+            pd.DataFrame: ``data`` with predicted-value columns added.
+        """
+        predictions = []
+        self.eval()
+        for batch in tqdm(
+            DataLoader(
+                dataset=OivDataset(
+                    data=data,
+                    aug_kinds=[AugKind.RESIZE, AugKind.NORMALIZE, AugKind.TO_TENSOR],
+                    predicted_vars=predicted_vars,
+                    image_size=self.image_size,
+                    prediction_mode=self.prediction_mode,
+                    root_path=root_path,
+                ),
+                batch_size=batch_size,
+            )
+        ):
+            predictions.append(self.predict(batch["image"].to(device)))
+        predictions = np.concat(predictions, axis=1)
+        return data.assign(
+            **{var.pred: predictions[i, :] for i, var in enumerate(self.predicted_vars)}
+        )
+
     def predict(self, x, *args, **kwargs):
         """Run a batch through the head and map outputs back to source units.
 

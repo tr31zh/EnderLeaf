@@ -123,7 +123,6 @@ def get_log_component(expand: int | bool = 1, visible: bool = False):
 
 def init_log(app_name: str, log_dir: Path):
     ensure_folder(log_dir)
-    print(log_dir)
     log_file_handler = logging.FileHandler(
         log_dir.joinpath(f"{app_name}_{dt.now().strftime('%Y_%m_%d_%H%M%S')}.log"),
         mode="a",

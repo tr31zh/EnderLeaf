@@ -6,7 +6,12 @@ from tqdm import tqdm
 import numpy as np
 import pandas as pd
 
-from src.common.consts import ODD_NUMBERS, NEEDED_COLUMNS, RENAMED_COLUMNS, METABOLITES_SHORT
+from src.common.consts import (
+    ODD_NUMBERS,
+    NEEDED_COLUMNS,
+    RENAMED_COLUMNS,
+    METABOLITES_SHORT,
+)
 from src.common.enums import MonotonicDirection
 from src.common.utils_file import read_dataframe, write_dataframe
 from src.common.plotting import plot_rejected_hist
@@ -1061,3 +1066,47 @@ def is_file_ok(file_path: Path) -> bool:
         bool: True when the path is an existing file.
     """
     return file_path.is_file() is True
+
+
+def sample_with_bounds(df: pd.DataFrame, column: str, sample_count: int):
+    if len(df) > 2:
+        return pd.concat(
+            [
+                df.nsmallest(n=1, columns=column),
+                df.sample(n=min(len(df), sample_count - 2)),
+                df.nlargest(n=1, columns=column),
+            ]
+        )
+    else:
+        return df.sample(n=min(len(df), sample_count))
+
+
+def sample_tail_and_mid(
+    df: pd.DataFrame, column: str, sample_count: int, thresholds: list[float, float]
+) -> pd.DataFrame:
+    tmin, tmax = min(thresholds), max(thresholds)
+    df_low = df[df[column] < tmin]
+    df_mid = df[(df[column] >= tmin) & (df[column] <= tmax)]
+    df_high = df[df[column] > tmax]
+
+    samples_per_tier = sample_count // 3
+    df_low_smpl = sample_with_bounds(df_low, column, samples_per_tier)
+    if len(df_low_smpl) < samples_per_tier:
+        samples_per_tier = (sample_count - len(df_low_smpl)) // 2
+    df_mid_smpl = sample_with_bounds(df_mid, column, samples_per_tier)
+    if len(df_mid_smpl) < samples_per_tier:
+        samples_per_tier = sample_count - (len(df_low_smpl) + len(df_mid_smpl))
+    df_high_smpl = sample_with_bounds(df_high, column, samples_per_tier)
+    df_smpl = pd.concat([df_low_smpl, df_mid_smpl, df_high_smpl])
+    if len(df_smpl) < sample_count:
+        df_remaining = df[~df.file_name.isin(df_smpl.file_name)]
+        df_smpl = pd.concat(
+            [
+                df_smpl,
+                df_remaining.sample(
+                    n=min(len(df_remaining), sample_count - len(df_smpl))
+                ),
+            ]
+        )
+
+    return df_smpl

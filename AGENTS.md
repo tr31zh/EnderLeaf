@@ -183,7 +183,7 @@ The end-to-end **segment → predict → embed** flow (prototyped in
 3. **OIV prediction** — feed **segmented** images into `OivModel`
    (`predict`/`predict_data`) to get the OIV index + severity variables; optional
    `embed`/`embed_data` for latent features.
-4. **Embedding** — `embed_plate_image_data` (image features) and
+4. **Embedding** — `extract_plate_image_features` (image features) and
    `embed_plate_model_data` (OIV `predict_data` + optional `embed_data`).
 5. **Review** — `draw_plate`, `review_leaf_disc` (debug tile); `Process All` loops
    every CSV reporting errors.
@@ -282,7 +282,7 @@ data-pipeline / UI briefs.
   (`merge_images`/`merge_images_channels`, `get_masked_color_data`,
   `get_masked_glcm_data`), edge/Hough (`canny`, `find_circles`, `filter_circles`,
   `get_circles`, `crop_best_circle`), crop/rotate helpers, feature extraction
-  (`get_image_data`, `embed_image_data`), and the serializable `Morphologer` /
+  (`get_image_features`, `extract_image_features`), and the serializable `Morphologer` /
   `Thresholder` classes (each with `to_json`/`from_json` and a `# MARK:` anchor)
   plus `clean_mask`.
 - `draw_primitives.py` — **drawing** helpers (was part of `draw.py`): color mapping

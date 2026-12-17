@@ -68,7 +68,7 @@ before wiring. A reasonable mapping (not yet authoritative):
 - **Plate-review screen** — mirrors `get_plate_reviewer`: 9×9 plate grid
   (`draw_plate`), `raw`/`segmented` toggle, per-cell status.
 - **Pipeline screen** — trigger `process_leaf_disc` /
-  `extract_plate_leaf_discs` / `embed_plate_image_data` /
+  `extract_plate_leaf_discs` / `extract_plate_image_features` /
   `embed_plate_model_data`; show progress and the collected error `cycle_id`s.
 - **Model-picker** — list MLflow runs (`get_runs`, ordered by
   `metrics.final_oiv_loss`), select one, surface `final_*` metrics.

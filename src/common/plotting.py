@@ -22,7 +22,8 @@ from src.common.consts import (
     PT_DS_SEGMENTED,
 )
 from src.common.utils_file import row_to_path
-from src.common.image_proc import get_channels, load_image, replace_color
+from src.common.draw_primitives import replace_color
+from src.common.image_proc import get_channels, load_image
 
 
 def plot_image_to_ax(

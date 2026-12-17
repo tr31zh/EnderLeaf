@@ -29,7 +29,7 @@ the prototype being [`notebooks/ep_data_handler.ipynb`](../../notebooks/ep_data_
    `cycle_id` (`TIME_FORMAT` = `%Y%m%d%H%M%S`).
 6. **Plate processing** — `extract_plate_leaf_discs(df, move_source)` writes
    segmented images + a `metadata` CSV per plate; collects error `cycle_id`s.
-7. **Embedding** — `embed_plate_image_data` (image features) and
+7. **Embedding** — `extract_plate_image_features` (image features) and
    `embed_plate_model_data` (OIV `predict_data` + optional `embed_data`
    latent space) → `PREDICTED_DATA`.
 8. **Review** — `draw_plate`, `review_leaf_disc` (debug tile), and

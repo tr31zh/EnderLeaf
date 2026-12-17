@@ -22,23 +22,11 @@ from skimage.transform import hough_circle, hough_circle_peaks
 from skimage.feature import SIFT, match_descriptors
 import skimage.feature as feature
 
-from src.common.consts import (
-    COLOR_SPACES,
-    PT_DS_SEGMENTED,
-    C_BLACK,
-    C_CBF_RED,
-    C_CBF_GREEN,
-    C_CBF_BLUE,
-)
+from src.common.consts import COLOR_SPACES, PT_DS_SEGMENTED, C_BLACK
 from src.common.enums import ImageMergeMode, MorphOp
 from src.common.utils_shape import Rectangle, Circle
 from src.common.utils_file import row_to_path
-from src.common.draw_primitives import (
-    replace_color,
-    to_mask,
-    resize_with_padding,
-    draw_mask,
-)
+from src.common.draw_primitives import draw_mask, annotate_image
 
 
 def load_image(
@@ -70,7 +58,7 @@ def load_row(
     root: Path = PT_DS_SEGMENTED,
     annotation: list | None = None,
     font_scale: float = 1,
-    rgb:bool=True,
+    rgb: bool = True,
     colour: tuple = (255, 255, 255),
 ):
     """Load the image for a metadata row, optionally overlaying an annotation.
@@ -91,15 +79,12 @@ def load_row(
     """
     image = load_image(row_to_path(row, root_path=root), rgb=rgb)
     if annotation is not None:
-        cv2.putText(
-            image,
-            ", ".join(f"{k}:{row[k]:.4f}" for k in annotation),
-            (0, 60),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            font_scale,
-            colour,
-            3,
-            cv2.LINE_AA,
+        image = annotate_image(
+            image=image,
+            row=row,
+            columns=annotation,
+            font_scale=font_scale,
+            text_color=colour,
         )
     return image
 
@@ -772,87 +757,6 @@ def match_previous_rotation(
     return rotate_image(current_image, angle=angle)
 
 
-def hconcat_resize_min(
-    im_list: list, interpolation: int = cv2.INTER_CUBIC, height: int | None = None
-) -> np.ndarray:
-    """Horizontally concatenate a list of images
-
-    Args:
-        im_list (list): List of images in OpenCV format
-        interpolation (int, optional): Interpolation method. Defaults to cv2.INTER_CUBIC.
-        height (int | None, optional): Output image height. Defaults to None.
-
-    Returns:
-        np.ndarray: Concatenated image
-    """
-    h_min = min(im.shape[0] for im in im_list) if height is None else height
-    im_list_resize = [
-        resize_with_padding(
-            image=im if len(im.shape) == 3 else cv2.merge([im, im, im]),
-            max_size=h_min,
-            out_width=int(im.shape[1] * h_min / im.shape[0]),
-            out_height=h_min,
-            interpolation=interpolation,
-        )
-        for im in im_list
-    ]
-    return cv2.hconcat(im_list_resize)
-
-
-def vconcat_resize_min(
-    im_list: list, interpolation: int = cv2.INTER_CUBIC, width: int | None = None
-) -> np.ndarray:
-    """Vertically concatenate a list of images
-
-    Args:
-        im_list (list): List of images in OpenCV format
-        interpolation (int, optional): Interpolation method. Defaults to cv2.INTER_CUBIC.
-        width (int | None, optional): Output image width. Defaults to None.
-
-    Returns:
-        np.ndarray: Concatenated image
-    """
-    w_min = min(im.shape[1] for im in im_list) if width is None else width
-    im_list_resize = [
-        resize_with_padding(
-            image=im if len(im.shape) == 3 else cv2.merge([im, im, im]),
-            max_size=w_min,
-            out_width=w_min,
-            out_height=int(im.shape[0] * w_min / im.shape[1]),
-            interpolation=interpolation,
-        )
-        for im in im_list
-    ]
-    return cv2.vconcat(im_list_resize)
-
-
-def concat_tile_resize(
-    im_list_2d: list,
-    interpolation=cv2.INTER_CUBIC,
-    width: int | None = None,
-    height: int | None = None,
-    row_count: int | None = None,
-) -> np.ndarray:
-    """Builds mosaic image from list of images
-
-    Args:
-        im_list_2d (list): List of images
-        interpolation (int, optional): Interpolation mode. Defaults to cv2.INTER_CUBIC.
-        width (int | None, optional): Mosaic width. Defaults to None.
-        height (int | None, optional): Mosaic height. Defaults to None.
-
-    Returns:
-        np.ndarray: Mosaic
-    """
-    if row_count is not None:
-        im_list_2d = np.array_split(im_list_2d, row_count)
-    im_list_v = [
-        hconcat_resize_min(im_list_h, interpolation=interpolation, height=height)
-        for im_list_h in im_list_2d
-    ]
-    return vconcat_resize_min(im_list_v, interpolation=interpolation, width=width)
-
-
 def get_external_contours(mask: np.ndarray) -> list:
     """Get the mask's exterior contours
 
@@ -1146,7 +1050,7 @@ def get_mask(image):
     return mask
 
 
-def get_image_data(
+def get_image_features(
     row: pd.Series,
     distances: list = [["d1", 0, 1], ["d10", 1, 10]],
     angles: list = [["a0", 0, 0], ["api4", 1, np.pi / 4]],
@@ -1183,7 +1087,7 @@ def get_image_data(
         return result
 
 
-def embed_image_data(
+def extract_image_features(
     df: pd.DataFrame,
     distances: list = [["d1", 0, 1], ["d10", 1, 10]],
     angles: list = [["a0", 0, 0], ["api4", 1, np.pi / 4]],
@@ -1206,7 +1110,7 @@ def embed_image_data(
     """
     if parallelize is True:
         data = Parallel(n_jobs=n_jobs)(
-            delayed(get_image_data)(row, distances, angles, root_path)
+            delayed(get_image_features)(row, distances, angles, root_path)
             for row in tqdm([r[1] for r in df.iterrows()], desc="Extracting image data")
         )
     else:
@@ -1215,27 +1119,27 @@ def embed_image_data(
             if progress_func is not None:
                 progress_func(i, len(df))
             data.append(
-                get_image_data(
+                get_image_features(
                     row=row, distances=distances, angles=angles, root_path=root_path
                 )
             )
-    image_data = defaultdict(list)
+    image_features = defaultdict(list)
     for item in data:
         if not item:
             continue
         for key, value in item.items():
-            image_data[key].append(value)
+            image_features[key].append(value)
 
     return (
         pd.merge(
-            left=df, right=pd.DataFrame(data=image_data), on="file_name", how="left"
+            left=df, right=pd.DataFrame(data=image_features), on="file_name", how="left"
         )
         .dropna(subset=["morph_area"])
         .reset_index(drop=True)
     )
 
 
-async def async_embed_image_data(
+async def async_extract_image_features(
     df: pd.DataFrame,
     distances: list = [["d1", 0, 1], ["d10", 1, 10]],
     angles: list = [["a0", 0, 0], ["api4", 1, np.pi / 4]],
@@ -1244,7 +1148,7 @@ async def async_embed_image_data(
 ) -> pd.DataFrame:
     """Extract image data from masked images in dataframe.
 
-    This is the async version of embed_image_data
+    This is the async version of extract_image_features
 
     Args:
         df (pd.DataFrame): Source dataframe
@@ -1263,20 +1167,20 @@ async def async_embed_image_data(
             if stop_requested:
                 return None
         data.append(
-            get_image_data(
+            get_image_features(
                 row=row, distances=distances, angles=angles, root_path=root_path
             )
         )
-    image_data = defaultdict(list)
+    image_features = defaultdict(list)
     for item in data:
         if not item:
             continue
         for key, value in item.items():
-            image_data[key].append(value)
+            image_features[key].append(value)
 
     return (
         pd.merge(
-            left=df, right=pd.DataFrame(data=image_data), on="file_name", how="left"
+            left=df, right=pd.DataFrame(data=image_features), on="file_name", how="left"
         )
         .dropna(subset=["morph_area"])
         .reset_index(drop=True)

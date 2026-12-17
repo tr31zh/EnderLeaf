@@ -10,15 +10,14 @@ from src.common.utils_shape import Rectangle
 from src.common.image_proc import (
     load_row,
     to_pil,
-    concat_tile_resize,
     merge_images_channels,
     get_circles,
     crop_image,
     filter_contours,
-    async_embed_image_data,
+    async_extract_image_features,
     Morphologer,
 )
-from src.common.draw_primitives import draw_mask, draw_circles
+from src.common.draw_primitives import draw_mask, draw_circles, concat_tile_resize
 from src.common.utils_file import (
     read_dataframe,
     write_dataframe,
@@ -388,7 +387,7 @@ async def extract_plate_leaf_discs(
     return {"metadata": metadata, "errors": errors}
 
 
-async def embed_plate_image_data(
+async def extract_plate_image_features(
     df: pd.DataFrame, overwrite: bool = False, progress_func=None
 ) -> pd.DataFrame:
     """Compute and persist image-embedding features for a plate's discs.
@@ -411,11 +410,11 @@ async def embed_plate_image_data(
     """
     check_src_metadata(df=df)
     dst = check_dst_needed(
-        df=df, edp=ExpDataPath.IMAGE_EMBEDED_DATA, overwrite=overwrite
+        df=df, edp=ExpDataPath.IMAGE_FEATURES, overwrite=overwrite
     )
     if isinstance(dst, pd.DataFrame):
         return dst
-    data = await async_embed_image_data(
+    data = await async_extract_image_features(
         df[["exp", "file_name"]],
         root_path=PT_NODE_PROCESSED,
         progress_func=progress_func,

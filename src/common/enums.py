@@ -965,9 +965,10 @@ class ExpDataPath(Enum):
 
     IMAGES = "images"
     METADATA = "metadata"
-    IMAGE_EMBEDED_DATA = "image_data"
+    IMAGE_FEATURES = "image_features"
     PREDICTED_DATA = "predicted_data"
     MODEL_EMBEDED_DATA = "model_embeded_data"
+    LEAF_DISC_DATA = "leaf_disc_data"
 
     def folder_path(self, root_path: Path, exp_name: str) -> Path:
         """Build the folder path for this data kind under an experiment.

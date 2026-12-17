@@ -3,12 +3,12 @@ import base64
 
 import numpy as np
 import cv2
+import pandas as pd
 
-from src.common.consts import C_CBF_RED, C_CBF_GREEN, C_CBF_BLUE
+from src.common.consts import C_CBF_RED, C_CBF_GREEN, C_CBF_BLUE, C_WHITE
+
 
 # MARK: Color helpers
-
-
 def scaled_rgb(mag, color_min, color_max) -> tuple:
     """Return a tuple of integers, as used in AWT/Java plots
 
@@ -90,6 +90,57 @@ def to_mask(image: np.ndarray, mask_type: str | bool) -> np.ndarray:
 
 
 # MARK: Drawing primitives
+def annotate_image(
+    image,
+    row: pd.Series,
+    columns: list | None,
+    font_scale: float = 1,
+    text_color: tuple = C_WHITE,
+):
+    """Stack a set of ``column:value`` labels down the left edge of an image.
+
+    One label per entry in ``columns`` is written, stacked vertically below a
+    fixed top margin; the value is read from ``row`` and floats are rendered
+    with three decimals while every other value keeps its default string form.
+
+    Args:
+        image (np.ndarray): Image to annotate (modified in place).
+        row (pd.Series): Row of values the labels are read from, indexed by
+            column name.
+        columns (list | None): Column names to print, in top-to-bottom order.
+            If None, the image is returned unchanged.
+        font_scale (float, optional): Scale of the font. Defaults to 1.
+        text_color (tuple, optional): Colour of the text. Defaults to C_WHITE.
+
+    Returns:
+        np.ndarray: The annotated image.
+    """
+    if columns is not None:
+        y_offset = 60
+        font_name = cv2.FONT_HERSHEY_SIMPLEX
+        font_thickness = 3
+        for col in columns:
+            # Floats get three decimals; any other value uses its default form.
+            text = (
+                f"{col}:{row[col]:.3f}"
+                if pd.api.types.is_float(row[col])
+                else f"{col}:{row[col]}"
+            )
+            cv2.putText(
+                image,
+                text,
+                (0, y_offset),
+                font_name,
+                font_scale,
+                text_color,
+                font_thickness,
+                cv2.LINE_AA,
+            )
+            # Drop to the next line by the height of the text just drawn.
+            y_offset += cv2.getTextSize(text, font_name, font_scale, font_thickness)[0][
+                1
+            ]
+    return image
 
 
 def draw_circles(image, circles, thickness=12):
@@ -396,6 +447,30 @@ def generate_frame(
     font_color: tuple | str = (255, 255, 255),
     font_thickness: int = 1,
 ) -> bytes:
+    """Render a solid-colour frame, optionally stamped with centred text, as PNG.
+
+    The frame is filled with a single colour, then optionally has ``text``
+    centred on it, and is finally encoded to a base64 PNG string. Useful for
+    producing placeholder or status frames without reading or writing an image
+    file.
+
+    Args:
+        width (int, optional): Frame width in pixels. Defaults to 1280.
+        height (int, optional): Frame height in pixels. Defaults to 720.
+        color (tuple | list | None, optional): (R, G, B) fill colour. If None,
+            a random colour is used. Defaults to None.
+        text (str | None, optional): Text to centre on the frame. If None, no
+            text is drawn. Defaults to None.
+        font_scale (float, optional): Scale of the font. Defaults to 1.
+        font_color (tuple | str, optional): Colour of the text, or "auto" to
+            derive a contrasting colour from the background. Defaults to
+            (255, 255, 255).
+        font_thickness (int, optional): Thickness of the font. Defaults to 1.
+
+    Returns:
+        bytes: The frame as a base64-encoded PNG string.
+    """
+    # No colour requested: fall back to a random RGB fill.
     color = (
         color
         if color is not None
@@ -403,10 +478,12 @@ def generate_frame(
     )
     frame = np.full(shape=(height, width, 3), dtype=np.uint8, fill_value=color)
     if text:
+        # "auto" picks the colour complementary to the background for contrast.
         if font_color == "auto":
             font_color = [255 - c for c in color]
         font_name = cv2.FONT_HERSHEY_SIMPLEX
         textsize = cv2.getTextSize(text, font_name, font_scale, font_thickness)[0]
+        # Centre the text by offsetting half of the free space on each axis.
         cv2.putText(
             frame,
             text,
@@ -418,6 +495,8 @@ def generate_frame(
             cv2.LINE_AA,
         )
 
+    # Encode to PNG bytes, then base64 so it can be carried over the UI/socket
+    # layer without a separate file.
     _, im_enc = cv2.imencode(".png", frame)
     im_b64 = base64.b64encode(im_enc)
     return im_b64.decode("utf-8")
