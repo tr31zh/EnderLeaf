@@ -27,6 +27,7 @@ from src.common.image_proc import (
     load_image as base_load_image,
     to_uint8,
     match_size,
+    filter_contours,
     Morphologer,
 )
 from src.common.draw_primitives import draw_mask, to_mask, concat_tile_resize
@@ -416,6 +417,11 @@ class DiscSegmenterNet(nn.Module):
         result = match_size(result.astype(np.uint8), image)
         return result.astype(int) if binary_mode else result
 
+    def predict_mask(
+        self, image: Path | np.array, morph_op=Morphologer(op=MorphOp.NONE)
+    ) -> np.ndarray:
+        return morph_op(filter_contours(to_uint8(self.predict(load_image(image)))))
+
     def draw_image(self, image: Path | np.ndarray, kind: str) -> np.ndarray | None:
         """Draws requested image
 
@@ -482,7 +488,7 @@ class DiscSegmenterNet(nn.Module):
 
     def demo_masks(
         self,
-        images: list[Path],
+        images: list[Path | np.array],
         foreground_type: str | tuple = "source",
         background_type: str | tuple = "bw",
         contours_thickness=10,
@@ -493,7 +499,7 @@ class DiscSegmenterNet(nn.Module):
             im_list_2d=[
                 draw_mask(
                     image=load_image(image),
-                    mask=morph_op(to_uint8(self.predict(load_image(image)))),
+                    mask=self.predict_mask(image=image, morph_op=morph_op),
                     foreground_type=foreground_type,
                     background_type=background_type,
                     contours_thickness=contours_thickness,
