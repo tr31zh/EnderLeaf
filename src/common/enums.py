@@ -962,13 +962,19 @@ class TrainMode(Enum):
 class ExpDataPath(Enum):
     """Contains the available folders for experiment data.
     Is the sole responsable for data hierarchy."""
-
-    IMAGES = "images"
+    # CSVs
     METADATA = "metadata"
-    IMAGE_FEATURES = "image_features"
     PREDICTED_DATA = "predicted_data"
     MODEL_EMBEDED_DATA = "model_embeded_data"
     LEAF_DISC_DATA = "leaf_disc_data"
+    # Images
+    IMAGES = "images"
+    IMAGE_CROPPED = "cropped"
+    IMAGE_MASKS = "masks"
+    IMAGE_SAM_MASKS = "sam_masks"
+    # Other
+    EXCEL = "excel"
+
 
     def folder_path(self, root_path: Path, exp_name: str) -> Path:
         """Build the folder path for this data kind under an experiment.

@@ -131,7 +131,6 @@ PT_DS_CROPPED = PT_DS_IMAGES.joinpath("cropped")
 PT_DS_SAM_MASKS = PT_DS_IMAGES.joinpath("sam_masks")
 PT_DS_MASKS = PT_DS_IMAGES.joinpath("masks")
 PT_DS_SEGMENTED = PT_DS_IMAGES.joinpath("segmented")
-PT_DS_NATURALIST = PT_DS_IMAGES.joinpath("inaturalist")
 
 PT_DS_CSVS = PT_DATASETS.joinpath("csv")
 PT_DS_EXCELS = PT_DATASETS.joinpath("excels")

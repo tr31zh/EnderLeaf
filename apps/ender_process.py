@@ -42,7 +42,7 @@ logger = init_log(app_name="enderprocess", log_dir=PT_APPS.joinpath("log"))
 
 from src.common.utils_file import read_dataframe
 from src.common.image_proc import load_row, encode_image
-from src.common.draw_primitives import generate_frame
+from src.common.image_draw import generate_frame
 from src.enderprocess.utils_process import (
     load_plate_df,
     extract_plate_leaf_discs,

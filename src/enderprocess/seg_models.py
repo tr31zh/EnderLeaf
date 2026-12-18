@@ -23,14 +23,20 @@ import segmentation_models_pytorch as smp
 
 from src.common.enums import AugKind, MorphOp
 from src.enderprocess.utils_ml import get_augmentations, get_device
+from src.common.image_base import to_uint8, match_size
 from src.common.image_proc import (
     load_image as base_load_image,
-    to_uint8,
-    match_size,
     filter_contours,
     Morphologer,
+    SmoothContour,
 )
-from src.common.draw_primitives import draw_mask, to_mask, concat_tile_resize
+from src.common.image_draw import draw_mask, to_mask, concat_tile_resize
+
+DEFAULT_MORPH_OPS = [
+    Morphologer(op=MorphOp.OPEN, kernel_size=25, proc_count=1),
+    Morphologer(op=MorphOp.ERODE, kernel_size=7, proc_count=1),
+]
+DEFAULT_SMOOTH_OP = SmoothContour(sigma=1.5, approx=None)
 
 
 def load_image(image: Path | np.ndarray, is_mask: str | bool = False) -> np.ndarray:
@@ -418,9 +424,45 @@ class DiscSegmenterNet(nn.Module):
         return result.astype(int) if binary_mode else result
 
     def predict_mask(
-        self, image: Path | np.array, morph_op=Morphologer(op=MorphOp.NONE)
+        self,
+        image: Path | np.array,
+        binary_mode=True,
+        morph_ops: list[Morphologer] = DEFAULT_MORPH_OPS,
+        smooth_op: SmoothContour | None = DEFAULT_SMOOTH_OP,
+        device=None,
     ) -> np.ndarray:
-        return morph_op(filter_contours(to_uint8(self.predict(load_image(image)))))
+        """Return the predicted, cleaned disc mask for an image.
+
+        The raw prediction is reduced to a single disc contour, optionally
+        morphologically cleaned, and -- when ``smooth_op`` is given -- smoothed as
+        a final, area-preserving boundary refinement that removes jagged /
+        pixelated contours without shifting the disc boundary.
+
+        Args:
+            image (Path | np.ndarray): Image or path to an image.
+            binary_mode (bool, optional): Return 0/1 integers when True.
+                Defaults to True.
+            morph_ops (list[Morphologer], optional): List of morphology operators applied after
+                contour filtering. Defaults to DEFAULT_MORPH_OPS.
+            smooth_op (SmoothContour | None, optional): Contour smoother applied
+                as the final step. Defaults to DEFAULT_SMOOTH_OP.
+            device (optional): Target device. Defaults to the auto-detected
+                device.
+
+        Returns:
+            np.ndarray: The cleaned disc mask.
+        """
+        mask = filter_contours(
+            to_uint8(
+                self.predict(load_image(image), binary_mode=binary_mode, device=device)
+            )
+        )
+        for morph_op in morph_ops:
+            mask = morph_op(mask)
+        # Smooth the single disc boundary as a final, area-preserving refinement.
+        if smooth_op is not None:
+            mask = smooth_op(mask)
+        return mask
 
     def draw_image(self, image: Path | np.ndarray, kind: str) -> np.ndarray | None:
         """Draws requested image
@@ -493,13 +535,16 @@ class DiscSegmenterNet(nn.Module):
         background_type: str | tuple = "bw",
         contours_thickness=10,
         row_count: int = 4,
-        morph_op=Morphologer(op=MorphOp.NONE),
+        morph_ops: list[Morphologer] = DEFAULT_MORPH_OPS,
+        smooth_op: SmoothContour | None = DEFAULT_SMOOTH_OP,
     ) -> np.ndarray:
         return concat_tile_resize(
             im_list_2d=[
                 draw_mask(
                     image=load_image(image),
-                    mask=self.predict_mask(image=image, morph_op=morph_op),
+                    mask=self.predict_mask(
+                        image=image, morph_ops=morph_ops, smooth_op=smooth_op
+                    ),
                     foreground_type=foreground_type,
                     background_type=background_type,
                     contours_thickness=contours_thickness,

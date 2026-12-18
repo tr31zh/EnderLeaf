@@ -8,61 +8,8 @@ import pandas as pd
 from src.common.consts import C_CBF_RED, C_CBF_GREEN, C_CBF_BLUE, C_WHITE
 
 
-# MARK: Color helpers
-def scaled_rgb(mag, color_min, color_max) -> tuple:
-    """Return a tuple of integers, as used in AWT/Java plots
-
-    Args:
-        mag (int): Value to map to a color.
-        color_min (int): Minimum value (mapped to blue).
-        color_max (int): Maximum value (mapped to yellow).
-
-    Returns:
-        tuple: RGB tuple of ints in the range 0-255.
-    """
-    import math
-
-    try:
-        x = float(mag - color_min) / (color_max - color_min)
-    except ZeroDivisionError:
-        x = 0.5  # color_max == color_min
-    blue = min((max((4 * (0.75 - x), 0.0)), 1.0))
-    red = min((max((4 * (x - 0.25), 0.0)), 1.0))
-    green = min((max((4 * math.fabs(x - 0.5) - 1.0), 0.0)), 1.0)
-    return int(red * 255), int(green * 255), int(blue * 255)
-
-
-def build_color_steps(step_count: int) -> list:
-    """Build a list of step_count different colors, from blue to yellow
-
-    Args:
-        step_count (int): Number of colors in the list.
-
-    Returns:
-        list: List of RGB tuples (see scaled_rgb).
-    """
-    if step_count <= 1:
-        return [(255, 0, 255)]
-    else:
-        return [
-            scaled_rgb(mag=i, color_min=0, color_max=step_count)
-            for i in range(step_count)
-        ]
-
-
-def replace_color(image, old_color: tuple, new_color: tuple):
-    """Replace every pixel of a colour with another.
-
-    Args:
-        image (np.ndarray): Source image (modified in place).
-        old_color (tuple): Colour to replace, matched exactly on every channel.
-        new_color (tuple): Colour to substitute.
-
-    Returns:
-        np.ndarray: The image with the colour replaced.
-    """
-    image[np.all(image == old_color, axis=-1)] = new_color
-    return image
+# scaled_rgb / build_color_steps / replace_color now live in image_color and are
+# imported from there where needed by consumers.
 
 
 def to_mask(image: np.ndarray, mask_type: str | bool) -> np.ndarray:
@@ -354,7 +301,9 @@ def concat_tile_resize(
     Returns:
         np.ndarray: Mosaic
     """
-    if row_count is not None:
+    if row_count == 1:
+        im_list_2d = [im_list_2d]
+    elif row_count is not None:
         im_list_2d = np.array_split(im_list_2d, row_count)
     im_list_v = [
         hconcat_resize_min(im_list_h, interpolation=interpolation, height=height)
@@ -417,7 +366,7 @@ def draw_mask(
     else:
         raise NotImplementedError(f"Unknwon background:: {background_type}")
     out = cv2.bitwise_or(foreground, background)
-    if draw_contours is True:
+    if draw_contours is True and contours_thickness > 0:
         cur_color = 0
         colors = [C_CBF_RED, C_CBF_GREEN, C_CBF_BLUE]
         for cnt in cv2.findContours(

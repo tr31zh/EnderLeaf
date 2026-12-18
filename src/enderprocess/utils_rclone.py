@@ -527,9 +527,14 @@ async def check(
         source (str): The source path.
         dest (str): The destination path.
         combined (str, optional): Path to the combined file. Defaults to None.
-        size_only (bool, optional): Only compare the sizes not the hashes as well. Use this for a quick check. Defaults to False.
-        download (bool, optional): Download the data from both remotes and check them against each other on the fly. This can be useful for remotes that don't support hashes or if you really want to check all the data. Defaults to False.
-        one_way (bool, optional): Only check that files in the source match the files in the destination, not the other way around. This means that extra files in the destination that are not in the source will not be detected. Defaults to False.
+        size_only (bool, optional): Only compare the sizes not the hashes as well. 
+            Use this for a quick check. Defaults to False.
+        download (bool, optional): Download the data from both remotes and check them 
+            against each other on the fly. This can be useful for remotes that don't 
+            support hashes or if you really want to check all the data. Defaults to False.
+        one_way (bool, optional): Only check that files in the source match the files in 
+            the destination, not the other way around. This means that extra files in 
+            the destination that are not in the source will not be detected. Defaults to False.
         args (List[str], optional): Optional additional list of flags and arguments. Defaults to None.
 
     Raises:

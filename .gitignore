@@ -220,7 +220,8 @@ __marimo__/
 
 # My stuff
 qr_images
-*.png
+datasets/Exp*
+experiment_data/
 *.jpg
 .virtual_documents
 *.csv

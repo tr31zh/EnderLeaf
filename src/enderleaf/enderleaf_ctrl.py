@@ -61,13 +61,13 @@ from src.common.utils_time import format_datetime
 from src.common.image_proc import (
     crop_image,
     get_circles,
-    merge_images,
     encode_image,
 )
+from src.common.image_color import merge_images
 from src.common.utils_shape import Rectangle
 from src.common.enums import ImageMergeMode
 from src.enderleaf.qr_reader import get_qr_data, check_qr_code, empty_qr
-from src.common.plotting import plot_focus_plt
+from src.common.image_plot import plot_focus_plt
 
 logger = logger = logging.getLogger(__name__)
 

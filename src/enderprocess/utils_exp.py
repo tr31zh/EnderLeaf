@@ -14,7 +14,7 @@ from src.common.consts import (
 )
 from src.common.enums import MonotonicDirection
 from src.common.utils_file import read_dataframe, write_dataframe
-from src.common.plotting import plot_rejected_hist
+from src.common.image_plot import plot_rejected_hist
 
 
 @dataclass

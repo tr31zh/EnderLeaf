@@ -1,5 +1,4 @@
 from pathlib import Path
-from typing import Literal
 import base64
 import math
 from typing import Any
@@ -23,10 +22,22 @@ from skimage.feature import SIFT, match_descriptors
 import skimage.feature as feature
 
 from src.common.consts import COLOR_SPACES, PT_DS_SEGMENTED, C_BLACK
-from src.common.enums import ImageMergeMode, MorphOp
+from src.common.enums import MorphOp
+from src.common.image_color import get_channels, get_channel
 from src.common.utils_shape import Rectangle, Circle
 from src.common.utils_file import row_to_path
-from src.common.draw_primitives import draw_mask, annotate_image
+from src.common.image_draw import draw_mask, annotate_image
+# Base image conversions/geometry live in image_base (no src dependency).
+# Re-exported here so existing `from src.common.image_proc import ...` sites keep
+# resolving.
+from src.common.image_base import (
+    to_pil,
+    to_cv,
+    to_uint8,
+    resize,
+    match_size,
+    safe_pil_resize,
+)
 
 
 def load_image(
@@ -105,166 +116,13 @@ def encode_image(img, format=".jpg") -> str:
     return base64.b64encode(encoded.tobytes()).decode("utf-8")
 
 
-def get_channels(image, color_space, rgb_source: bool = True):
-    """Get all channels from a color space
-
-    Args:
-        image (np.ndarray): Source RGB image
-        color_space (str): color space
-        rgb_source (bool): True if source is RGB false if BGR, defaults to True
-
-    Raises:
-        NotImplementedError: Unknown color space
-
-    Returns:
-        tuple: channels
-    """
-    if color_space.lower() == "rgb":
-        return cv2.split(image)
-    elif color_space.lower() == "hsv":
-        return cv2.split(cv2.cvtColor(image, cv2.COLOR_RGB2HSV))
-    elif color_space.lower() == "yiq":
-        return [
-            ((c - np.min(c)) / (np.max(c) - np.min(c)) * 255).astype(np.uint8)
-            for c in cv2.split(np.array(color.rgb2yiq(to_pil(image))))
-        ]
-    elif color_space.lower() == "lab":
-        return cv2.split(cv2.cvtColor(image, cv2.COLOR_RGB2LAB))
-    elif color_space.lower() == "yuv":
-        return cv2.split(cv2.cvtColor(image, cv2.COLOR_RGB2YUV))
-    elif color_space.lower() == "ycrcb":
-        return cv2.split(cv2.cvtColor(image, cv2.COLOR_RGB2YCrCb))
-    else:
-        raise NotImplementedError(f"Unknown color space {color_space}")
+# get_channels / get_channel / equalize_hist now live in image_color and are
+# imported at the top of this module (get_channel/get_channels are still used
+# internally by canny / get_masked_color_data / Thresholder).
 
 
-def get_channel(image: np.ndarray, color_space: str, channel: str) -> np.ndarray:
-    """Extract channel from image
-
-    Args:
-        image (np.ndarray): Source image
-        color_space (str): Color space
-        channel (str): channel
-
-    Raises:
-        NotImplementedError: Checks that channel and color space are supported
-
-    Returns:
-        np.ndarray: Channel
-    """
-    channels = get_channels(image=image, color_space=color_space)
-    if channel.lower() in ["r", "h", "y", "l"]:
-        return channels[0]
-    if channel.lower() in ["g", "s", "i", "a", "u", "cr"]:
-        return channels[1]
-    if channel.lower() in ["b", "v", "q", "b", "cb"]:
-        return channels[2]
-    else:
-        raise NotImplementedError(
-            f"Unknown combination color space {color_space}, channel {channel}"
-        )
-
-
-def equalize_hist(image, color_space):
-    """Equalizes the histogram of the luminance channel in a specified color space
-
-    Args:
-        image (np.ndarray): Source image
-        color_space (str): Color space for equalization ("hsv", "lab", "yuv", "ycrcb")
-
-    Returns:
-        np.ndarray: Image with equalized luminance channel in BGR format
-    """
-    assert color_space in ["hsv", "lab", "yuv", "ycrcb"]
-    if color_space == "hsv":
-        # Equalize the Value channel in HSV
-        h, s, v = get_channels(image=image, color_space=color_space)
-        return cv2.cvtColor(cv2.merge([h, s, cv2.equalizeHist(v)]), cv2.COLOR_HSV2BGR)
-    else:
-        # Equalize the Luminance channel in other spaces
-        l, c1, c2 = get_channels(image=image, color_space=color_space)
-        return cv2.cvtColor(
-            cv2.merge([cv2.equalizeHist(l), c1, c2]),
-            (
-                cv2.COLOR_LAB2BGR
-                if color_space == "lab"
-                else cv2.COLOR_YUV2BGR if color_space == "yuv" else cv2.COLOR_YCrCb2BGR
-            ),
-        )
-
-
-def to_pil(image, size: tuple = None) -> Image:
-    """Converts image from OpenCV (RGB) format to Pillow format
-
-    Args:
-        image (np.ndarray): Source RGB image
-        size (tuple, optional): Resize values. Defaults to None.
-
-    Returns:
-        PIL.Image: Pillow image
-    """
-    if image is None:
-        return None
-    ret = Image.fromarray(image)
-    if size is not None:
-        ret = ret.resize(size=size, resample=Image.Resampling.LANCZOS)
-    return ret
-
-
-def to_cv(image, size: tuple = None):
-    """Convert a Pillow image to a numpy array, optionally resizing.
-
-    Args:
-        image (PIL.Image): Source image.
-        size (tuple, optional): Target (width, height). If None, the image is
-            not resized. Defaults to None.
-
-    Returns:
-        np.ndarray: The image as a numpy array.
-    """
-    if size is not None:
-        image = image.resize(size=size, resample=Image.Resampling.LANCZOS)
-    return np.array(image)
-
-
-def to_uint8(image: np.ndarray) -> np.ndarray:
-    """Normalize an image to the 0-255 uint8 range.
-
-    Args:
-        image (np.ndarray): Source image of any dtype/range.
-
-    Returns:
-        np.ndarray: The image scaled to 0-255 as uint8.
-    """
-    return cv2.normalize(image, None, 255, 0, cv2.NORM_MINMAX, cv2.CV_8U)
-
-
-def resize(image: np.ndarray, width: int, height: int) -> np.ndarray:
-    """Resize an image to the given width and height.
-
-    Args:
-        image (np.ndarray): Source image.
-        width (int): Target width.
-        height (int): Target height.
-
-    Returns:
-        np.ndarray: The resized image.
-    """
-    return cv2.resize(image, (width, height))
-
-
-def match_size(image: np.ndarray, dst_size_image: np.ndarray) -> np.ndarray:
-    """Resize an image to the spatial size of another image.
-
-    Args:
-        image (np.ndarray): Image to resize.
-        dst_size_image (np.ndarray): Image whose height/width is used as the target.
-
-    Returns:
-        np.ndarray: The image resized to dst_size_image's shape.
-    """
-    height, width = dst_size_image.shape[:2]
-    return resize(image=image, width=width, height=height)
+# to_pil / to_cv / to_uint8 / resize / match_size now live in image_base and are
+# imported at the top of this module.
 
 
 def crop_image(image, crop_data: Rectangle = Rectangle()):
@@ -311,101 +169,10 @@ def crop_from_center(image, crop_data: Rectangle = Rectangle(400, 400, 400, 400)
     )
 
 
-def safe_pil_resize(image: Image, new_width, new_height):
-    """Resizes a PIL image to fit within specified dimensions while maintaining aspect ratio
+# safe_pil_resize now lives in image_base and is imported at the top of this module.
 
-    Args:
-        image (PIL.Image): Source image.
-        new_width (int): Target width.
-        new_height (int): Target height.
-
-    Returns:
-        PIL.Image: Resized image.
-    """
-    return ImageOps.contain(image=image, size=(new_width, new_height))
-
-
-def merge_images(
-    image_list: list,
-    merge_mode: Literal[
-        ImageMergeMode.MIN,
-        ImageMergeMode.MAX,
-        ImageMergeMode.MEDIAN,
-        ImageMergeMode.AVG,
-    ],
-):
-    """Merges a list of images using a specified aggregation mode
-
-    Args:
-        image_list (list): List of images (np.ndarray) to merge
-        merge_mode (Literal): The aggregation mode (MIN, MAX, MEDIAN, AVG)
-
-    Returns:
-        np.ndarray: Merged image
-    """
-    if len(image_list) == 1:
-        result = image_list[0]
-    else:
-        match merge_mode:
-            case ImageMergeMode.MIN:
-                result = np.minimum(image_list[0], image_list[1])
-                if len(image_list) == 2:
-                    return result
-                for img in image_list[2:]:
-                    result = np.minimum(img, result)
-            case ImageMergeMode.MAX:
-                result = np.maximum(image_list[0], image_list[1])
-                if len(image_list) == 2:
-                    return result
-                for img in image_list[2:]:
-                    result = np.maximum(img, result)
-            case ImageMergeMode.AVG:
-                result = np.mean(image_list, axis=0).astype(np.uint8)
-            case ImageMergeMode.MEDIAN:
-                result = np.median(image_list, axis=0).astype(np.uint8)
-            case _:
-                raise NotImplementedError(f"Unknown mode '{merge_mode}")
-
-    return result
-
-
-def merge_images_channels(image_list: list, color_space: str, merge_modes: list):
-    """Merges multiple images by applying specific merge modes to each channel of a chosen color space
-
-    Args:
-        image_list (list): List of images to merge
-        color_space (str): Target color space
-        merge_modes (list): List of merge modes, one for each channel of the color space
-
-    Returns:
-        np.ndarray: Merged image converted back to RGB
-    """
-    result = cv2.merge(
-        [
-            merge_images(
-                image_list=[
-                    get_channel(image=image, color_space=color_space, channel=channel)
-                    for image in image_list
-                ],
-                merge_mode=method,
-            )
-            for channel, method in zip(COLOR_SPACES[color_space], merge_modes)
-        ]
-    )
-    if color_space == "rgb":
-        pass
-    elif color_space == "hsv":
-        result = cv2.cvtColor(result, cv2.COLOR_HSV2RGB)
-    elif color_space == "yiq":
-        raise NotImplementedError("Non conversion available for YIQ")
-    elif color_space == "lab":
-        result = cv2.cvtColor(result, cv2.COLOR_LAB2RGB)
-    elif color_space == "yuv":
-        result = cv2.cvtColor(result, cv2.COLOR_YUV2RGB)
-    elif color_space == "ycrcb":
-        result = cv2.cvtColor(result, cv2.COLOR_YCrCb2RGB)
-
-    return result
+# merge_images / merge_images_channels now live in image_color and are imported
+# from there where needed by consumers (image_color itself imports get_channel).
 
 
 def canny(
@@ -905,10 +672,7 @@ def get_masked_glcm_data(
     return new_data
 
 
-def get_masked_color_data(
-    image,
-    mask,
-) -> dict:
+def get_masked_color_data(image, mask) -> dict:
     """Calculates mean and standard deviation for each channel of the masked image
 
     Args:
@@ -1384,3 +1148,189 @@ def clean_mask(mask, morphologer: Morphologer):
     return cv2.drawContours(
         np.zeros_like(mask), [cnt], contourIdx=0, color=255, thickness=-1
     )
+
+
+# MARK: Contour smoothing
+def _resample_closed_contour(points: np.ndarray, n: int) -> np.ndarray:
+    """Resample a closed contour to n equally spaced points.
+
+    The contour is walked along its arc length and re-sampled at ``n`` evenly
+    spaced positions, turning an irregular vertex list into one with a uniform
+    spacing. Uniform spacing is what lets a single smoothing kernel act evenly
+    along the whole loop.
+
+    Args:
+        points (np.ndarray): Contour vertices as an ``N x 2`` float array; the
+            first and last point need not coincide.
+        n (int): Number of output points.
+
+    Returns:
+        np.ndarray: An ``n x 2`` float array of equally spaced points.
+    """
+    if len(points) == 0 or n < 3:
+        return points.astype(np.float64, copy=True)
+    dist = np.sqrt(((points - np.roll(points, 1, axis=0)) ** 2).sum(axis=1))
+    cum = np.concatenate([[0.0], np.cumsum(dist)])
+    total = cum[-1]
+    if total == 0:
+        # Degenerate (zero-length) contour: repeat the available points.
+        return np.resize(points.astype(np.float64), (n, 2))
+    # Close the loop so the cumulative lengths and the (x, y) samples align:
+    # the final cumulative point (total) maps back to the first vertex.
+    closed = np.vstack([points, points[:1]])
+    target = np.linspace(0.0, total, n, endpoint=False)
+    x = np.interp(target, cum, closed[:, 0])
+    y = np.interp(target, cum, closed[:, 1])
+    return np.column_stack((x, y))
+
+
+def _smooth_closed_points(points: np.ndarray, sigma: float) -> np.ndarray:
+    """Smooth a closed contour with a periodic (circular) Gaussian.
+
+    Smoothing the ``(x, y)`` coordinate arrays with a 1-D Gaussian kernel that
+    wraps around the loop keeps the curve closed and, crucially, is
+    area-preserving: on a closed loop the smoothing is zero-mean, so the
+    boundary's centre and enclosed area are barely moved -- unlike a
+    morphological erode/dilate, which translates the whole boundary and changes
+    the disc size.
+
+    Args:
+        points (np.ndarray): An ``n x 2`` float array of contour vertices.
+        sigma (float): Gaussian standard deviation, in points. Larger values
+            smooth more.
+
+    Returns:
+        np.ndarray: The smoothed ``n x 2`` float array.
+    """
+    n = len(points)
+    if n < 3 or sigma <= 0:
+        return points
+    # A 3-sigma window captures essentially all of the Gaussian weight.
+    pad = max(1, int(np.ceil(3 * sigma)))
+    kernel = np.exp(-(np.arange(-pad, pad + 1) ** 2) / (2 * sigma**2))
+    kernel /= kernel.sum()
+    # Wrap the loop so the Gaussian does not create a seam at the start/end.
+    padded = np.concatenate([points[-pad:], points, points[:pad]])
+    smoothed = np.empty_like(points)
+    for c in range(2):
+        # 'same' keeps the middle ``n`` samples aligned with the original points.
+        smoothed[:, c] = np.convolve(padded[:, c], kernel, mode="same")[pad : pad + n]
+    return smoothed
+
+
+class SmoothContour:
+    """Smooth a binary mask's contour boundary with minimal area change.
+
+    The mask's external contours are resampled to a uniform arc-length spacing
+    and smoothed with a periodic Gaussian, then re-filled. Because the smoothing
+    acts on the closed loop and is area-preserving, it removes the blocky /
+    jagged boundary (the "pixelated contours" seen at low training scales) and
+    cleans the small high-frequency errors (the "small segmentation errors" at
+    high scales) without shifting the disc boundary the way erode/dilate would --
+    so segmentation precision is preserved.
+    """
+
+    def __init__(
+        self,
+        samples: int | None = None,
+        sigma: float = 3.0,
+        proc_count: int = 1,
+        approx: float | None = None,
+    ) -> None:
+        """Create a contour smoother.
+
+        Args:
+            samples (int | None, optional): Number of equally spaced points to
+                resample each contour to. If None, it is derived from the
+                contour perimeter (one point per 4 pixels). Defaults to None.
+            sigma (float, optional): Smoothing strength, the Gaussian standard
+                deviation in points. Larger values smooth more. Defaults to 3.0.
+            proc_count (int, optional): Number of smoothing passes, applied
+                sequentially. Defaults to 1.
+            approx (float | None, optional): Optional ``cv2.approxPolyDP``
+                simplification, as a fraction of the contour perimeter. Drops
+                residual noise vertices; ``None`` disables it. Defaults to None.
+        """
+        self.samples = samples
+        self.sigma = sigma
+        self.proc_count = proc_count
+        self.approx = approx
+
+    def __call__(self, mask: np.ndarray) -> np.ndarray:
+        """Smooth the mask's contour boundaries.
+
+        Args:
+            mask (np.ndarray): Source binary mask.
+
+        Returns:
+            np.ndarray: The mask with its contour boundaries smoothed.
+        """
+        return self.process(mask)
+
+    def __repr__(self) -> str:
+        """Return a compact string of the smoother's settings."""
+        return (
+            f"SmoothContour|n{self.samples}|sig{self.sigma}|"
+            f"pc{self.proc_count}|ap{self.approx}"
+        )
+
+    def to_json(self) -> dict:
+        """Serialize to JSON standard.
+
+        Returns:
+            dict: JSON data.
+        """
+        return self.__dict__
+
+    @classmethod
+    def from_json(cls, d: dict) -> "SmoothContour":
+        """Deserialize from JSON data.
+
+        Args:
+            d (dict): JSON data.
+
+        Returns:
+            SmoothContour: Smoother object.
+        """
+        out = cls()
+        for k, v in d.items():
+            setattr(out, k, v)
+        return out
+
+    def process(self, mask: np.ndarray) -> np.ndarray:
+        """Smooth the mask's contour boundaries.
+
+        External contours are optionally hole-closed, resampled, circularly
+        smoothed for ``proc_count`` passes, optionally simplified, and re-filled.
+
+        Args:
+            mask (np.ndarray): Source binary mask.
+
+        Returns:
+            np.ndarray: The mask with its contour boundaries smoothed.
+        """
+        contours = get_external_contours(mask)
+        if not contours:
+            return np.zeros_like(mask)
+
+        out = np.zeros_like(mask)
+        for contour in contours:
+            perim = cv2.arcLength(contour, True)
+            # Uniform spacing: one resampled point per 4 px by default.
+            n = self.samples if self.samples is not None else max(3, int(perim // 4))
+            pts = _resample_closed_contour(contour.reshape(-1, 2).astype(np.float64), n)
+            for _ in range(self.proc_count):
+                pts = _smooth_closed_points(pts, self.sigma)
+            # Drop residual high-frequency vertices without moving the mean curve.
+            if self.approx is not None:
+                pts = cv2.approxPolyDP(
+                    pts.astype(np.float32), self.approx * perim, True
+                )
+            out = cv2.drawContours(
+                out,
+                [pts.astype(np.int32)],
+                contourIdx=-1,
+                color=255,
+                thickness=-1,
+            )
+        return out

@@ -60,7 +60,8 @@ from src.common.utils_log import (
     get_log_component,
     init_log,
 )
-from src.common.draw_primitives import build_color_steps, generate_frame
+from src.common.image_color import build_color_steps
+from src.common.image_draw import generate_frame
 
 # MARK: Node configuration
 # Load the node addresses from the shared configuration file. When the file is
